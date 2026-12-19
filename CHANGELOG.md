@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.0] - 2026-12-20
+
 ### Added
 
 - Provide the standalone `minahasa` CLI with development reload, build, production start, and OpenAPI and AsyncAPI generation. Require `minahasa@0.0.14` as a peer and use the consumer project’s TypeScript compiler.
