@@ -60,6 +60,7 @@ const JS_TO_TS_EXT_MAP: Record<string, string> = {
 
 const TS_HOOKS_SYMBOL = Symbol.for('minahasa.ts-hooks.registered');
 const CACHE_BUST_PARAM = '__minahasa_v';
+const commonJsEntries = new Map<string, string>();
 const activeCompilations = new Map<string, ReadonlyMap<string, string> | undefined>();
 const latestCompilations = new Map<string, ReadonlyMap<string, string>>();
 const snapshots = new Map<string, SourceSnapshot>();
@@ -362,7 +363,15 @@ function ensureTsHooks(): void {
       const version = parsed.searchParams.get(CACHE_BUST_PARAM);
       parsed.search = '';
       const file = version ? snapshots.get(version)?.files[parsed.href] : undefined;
-      if (file) return { format: file.format, source: file.source, shortCircuit: true };
+      // Retain only the entry being evaluated, including the source of a reload snapshot.
+      function trackEntry(source: string) {
+        if (version?.endsWith(':' + parsed.href) && activeCompilations.has(version))
+          commonJsEntries.set(version, source);
+      }
+      if (file) {
+        if (file.format === 'commonjs') trackEntry(file.source);
+        return { format: file.format, source: file.source, shortCircuit: true };
+      }
       const loaded = nextLoad(url, context);
 
       if (!url.startsWith('file:') || url.includes('/node_modules/')) {
@@ -372,6 +381,7 @@ function ensureTsHooks(): void {
       if (loaded.format === 'module-typescript' || loaded.format === 'commonjs-typescript') {
         const compiled = getCompiledSource(url);
         if (compiled !== undefined) {
+          if (loaded.format === 'commonjs-typescript') trackEntry(compiled);
           return {
             format: loaded.format === 'module-typescript' ? 'module' : 'commonjs',
             source: compiled,
@@ -381,6 +391,7 @@ function ensureTsHooks(): void {
         if (typeof mod.stripTypeScriptTypes !== 'function') return loaded;
         const filePath = fileURLToPath(url);
         const source = decodeLoadedSource(loaded.source, url);
+        if (loaded.format === 'commonjs-typescript') trackEntry(source);
         const transformed = mod.stripTypeScriptTypes(source, {
           mode: 'transform',
           sourceMap: true,
@@ -396,6 +407,7 @@ function ensureTsHooks(): void {
 
       if (loaded.format === 'commonjs') {
         const source = decodeLoadedSource(loaded.source, url);
+        trackEntry(source);
         if (
           /^\s*(?:import\s+[\w*{'"`]|export\s+)/m.test(source) &&
           !/\b(?:module\.exports|exports\.)\b/.test(source)
@@ -460,31 +472,85 @@ function hasProvider(value: unknown): boolean {
   return typeof value === 'object' && value !== null && applicationProviderKey in value;
 }
 
-function findAppDefinition(mod: Record<string, unknown>): AppDefinition | undefined {
-  const outer = mod['default'];
-  const inner = isPlainObject(outer) ? outer['default'] : undefined;
-  for (const candidate of [outer, inner]) {
-    if (!isPlainObject(candidate)) continue;
-    if ('vhosts' in candidate || 'app' in candidate) {
-      // Legacy maps can use either key as a host name. Collect and validate them below.
-      const values = Object.values(candidate);
-      if (values.length && values.every(hasProvider)) break;
-      // A CJS wrapper can expose app or vhosts as named hosts alongside its default map.
-      if (
-        candidate === outer &&
-        isPlainObject(inner) &&
-        !hasProvider(inner) &&
-        Object.keys(inner).length > 0 &&
-        Object.values(inner).every(hasProvider) &&
-        Object.entries(candidate).every(
-          ([key, value]) =>
-            key === 'default' || key === '__esModule' || (hasProvider(value) && mod[key] === value),
-        )
-      ) {
-        continue;
-      }
-      return defineApp(candidate as AppDefinition);
+function isHostMap(value: Record<string, unknown>): boolean {
+  const values = Object.values(value);
+  return values.length > 0 && values.every(hasProvider);
+}
+
+async function assignsHostMap(source: string | undefined): Promise<boolean> {
+  if (!source?.includes('module')) return false;
+  // Node can synthesize named exports even for module.exports = { main, bad }.
+  // Mark free references in a parsed copy so comments, strings and local bindings
+  // cannot masquerade as assignments. Never execute the transformed copy.
+  const { transform } = await import('esbuild');
+  const marker = '__minahasa_' + randomUUID().replaceAll('-', '');
+  const { code } = await transform(source, { define: { module: marker } });
+  return code.includes(marker + '.exports = {');
+}
+
+async function isCommonJsNamespace(
+  mod: Record<string, unknown>,
+  outer: Record<string, unknown>,
+  wrapped: boolean,
+  source: string | undefined,
+): Promise<boolean> {
+  if (mod['module.exports'] !== outer) return false;
+
+  // A wrapper can carry metadata that Node does not expose as a named export.
+  let namedHost = false;
+  for (const [key, value] of Object.entries(outer)) {
+    if (key === 'default' || key === '__esModule') continue;
+    if (
+      (!wrapped || hasProvider(value)) &&
+      (!Object.hasOwn(mod, key) || !Object.is(mod[key], value))
+    )
+      return false;
+    if (hasProvider(value)) {
+      namedHost = true;
+      continue;
     }
+    // Leave explicit modes and malformed hooks to the definition validator.
+    if (key === 'app' || key === 'vhosts') return false;
+    if (
+      (key === 'onStartup' || key === 'onShutdown') &&
+      value !== undefined &&
+      typeof value !== 'function'
+    )
+      return false;
+  }
+  return wrapped || (namedHost && !(await assignsHostMap(source)));
+}
+
+async function findAppDefinition(
+  mod: Record<string, unknown>,
+  source: string | undefined,
+): Promise<AppDefinition | undefined> {
+  const outer = mod['default'];
+  // A pure map owns its key order, even when hosts are named app, vhosts or default.
+  let candidate = isPlainObject(outer) ? outer : undefined;
+  if (candidate && !isHostMap(candidate)) {
+    const inner = candidate['default'];
+    const wrapped = isPlainObject(inner) && !hasProvider(inner);
+    if (
+      (await isCommonJsNamespace(mod, candidate, wrapped, source)) ||
+      (wrapped && Object.keys(candidate).every((key) => key === 'default' || key === '__esModule'))
+    ) {
+      candidate = wrapped ? inner : undefined;
+    }
+  }
+
+  if (candidate && ('app' in candidate || 'vhosts' in candidate) && !isHostMap(candidate)) {
+    // A wrapped single-app definition cannot also contain direct host entries.
+    if (
+      candidate !== outer &&
+      'app' in candidate &&
+      !('vhosts' in candidate) &&
+      Object.values(candidate).some(hasProvider)
+    )
+      throw new MinahasaError(
+        'Use an Application without a listener for app. Do not mix app and virtual hosts.',
+      );
+    return defineApp(candidate as AppDefinition);
   }
 
   const entries = new Map<string, unknown>();
@@ -497,8 +563,7 @@ function findAppDefinition(mod: Record<string, unknown>): AppDefinition | undefi
       entries.set(key, value);
     }
   }
-  if (isPlainObject(inner) && !hasProvider(inner)) collect(inner, false);
-  else if (isPlainObject(outer)) collect(outer, false);
+  if (candidate) collect(candidate, false);
   collect(mod, true);
   if (!entries.size) return undefined;
 
@@ -517,7 +582,7 @@ function findAppDefinition(mod: Record<string, unknown>): AppDefinition | undefi
 async function importFreshUniversalModule(
   filePath: string,
   snapshot?: SourceSnapshot,
-): Promise<Record<string, unknown>> {
+): Promise<AppDefinition | undefined> {
   const ext = extname(filePath).toLowerCase();
   const isTypeScript = TS_EXTENSIONS.has(ext);
   const compiled =
@@ -533,12 +598,14 @@ async function importFreshUniversalModule(
   entryUrl.searchParams.set(CACHE_BUST_PARAM, version);
   activeCompilations.set(version, compiled);
 
+  let imported: Record<string, unknown>;
+  let source: string | undefined;
   try {
-    const imported = await nativeImport(entryUrl.href);
+    imported = await nativeImport(entryUrl.href);
     // Dynamic imports can run after startup. Keep the newest output for each entry.
     if (compiled) latestCompilations.set(entry, compiled);
     else latestCompilations.delete(entry);
-    return imported;
+    source = commonJsEntries.get(version);
   } catch (error: unknown) {
     snapshots.delete(version);
     const err = error as { code?: string };
@@ -557,8 +624,10 @@ async function importFreshUniversalModule(
     }
     throw error;
   } finally {
+    commonJsEntries.delete(version);
     activeCompilations.delete(version);
   }
+  return findAppDefinition(imported, source);
 }
 
 /**
@@ -577,8 +646,6 @@ export function createAppLoader(
       return undefined;
     }
 
-    const loadedModule = await importFreshUniversalModule(resolvedFile, snapshot);
-
-    return findAppDefinition(loadedModule);
+    return importFreshUniversalModule(resolvedFile, snapshot);
   };
 }

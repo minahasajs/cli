@@ -12,7 +12,7 @@ function includesWorkspacePackage(root: string, consumer: string): boolean {
       workspaces?: unknown;
     } | null;
 
-    if (manifest?.name === 'minahasa') return false;
+    if (manifest?.name === '@minahasa.js/cli' || manifest?.name === 'minahasa') return false;
 
     workspaces = manifest?.workspaces;
   } catch {
@@ -43,14 +43,14 @@ function includesWorkspacePackage(root: string, consumer: string): boolean {
 }
 
 function findTypeScriptManifest(cwd: string): string | undefined {
-  const minahasaDirectory = getSelfPackageDirectory();
-  const minahasaRoot = minahasaDirectory && realpathSync.native(minahasaDirectory);
+  const cliDirectory = getSelfPackageDirectory();
+  const cliRoot = cliDirectory && realpathSync.native(cliDirectory);
   let directory = realpathSync.native(cwd);
   let consumer: string | undefined;
 
   while (true) {
     if (!consumer && existsSync(path.join(directory, 'package.json'))) consumer = directory;
-    if (consumer && directory !== minahasaRoot) {
+    if (consumer && directory !== cliRoot) {
       const manifest = path.join(directory, 'node_modules', 'typescript', 'package.json');
 
       if (
