@@ -1,0 +1,17 @@
+.minahasa
+.temp/
+dist/
+node_modules/
+coverage/
+*.tgz
+.env
+.env.*
+!.env.example
+*.log
+example/openapi/
+docs/.vitepress/dist/
+docs/.vitepress/cache/
+example/advanced/openapi
+example/minimal/openapi
+example/minimal-commonjs/openapi
+example/minimal-esmjs/openapi

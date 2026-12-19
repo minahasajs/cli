@@ -1,0 +1,61 @@
+{
+  "name": "@minahasa/cli",
+  "version": "0.0.0",
+  "description": "Minahasa.js CLI tool",
+  "type": "module",
+  "bin": {
+    "minahasa": "dist/index.js"
+  },
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "npm run clean && npm run format:check && tsc -p tsconfig.json",
+    "dev": "npm run clean && tsc -p tsconfig.json --watch --preserveWatchOutput",
+    "clean": "node -e \"for (const d of ['dist']) require('node:fs').rmSync(d, { recursive: true, force: true })\"",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run format:check && npm run build",
+    "typecheck": "tsc --noEmit"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "keywords": [
+    "nodejs",
+    "cli",
+    "minahasa",
+    "minahasajs",
+    "minahasa-js"
+  ],
+  "author": "Bintan <hello@bintvn.com> (https://bintvn.com/)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/minahasajs/cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/minahasajs/cli/issues"
+  },
+  "homepage": "https://github.com/minahasajs/cli#readme",
+  "peerDependencies": {
+    "minahasa": "file:../minahasa/minahasa-0.0.12.tgz"
+  },
+  "dependencies": {
+    "commander": "^15.1.0",
+    "esbuild": "^0.28.2",
+    "nanospinner": "^1.2.2"
+  },
+  "devDependencies": {
+    "@commander-js/extra-typings": "^15.1.0",
+    "@types/node": "^26.6.12",
+    "minahasa": "file:../minahasa/minahasa-0.0.12.tgz",
+    "prettier": "^3.10.2",
+    "typescript": "^7.0.2"
+  }
+}
