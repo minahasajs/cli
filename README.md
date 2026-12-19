@@ -14,7 +14,7 @@ npm install --save-exact minahasa@0.0.14
 npm install --save-dev --save-exact @minahasa.js/cli@0.0.0
 ```
 
-Core can be used alone for standalone servers. Install the CLI as a regular dependency (`npm install --save-exact @minahasa.js/cli@0.0.0`) if production runs `minahasa start` after `npm ci --omit=dev`. TypeScript projects need their own `typescript` installation; the CLI also accepts a compiler shared by a workspace containing the project. Install Node.js types for TypeScript applications as needed.
+Core can be used alone for standalone servers. Install the CLI as a regular dependency (`npm install --save-prod --save-exact @minahasa.js/cli@0.0.0`) if production runs `minahasa start` after `npm ci --omit=dev`. TypeScript projects need their own `typescript` installation; the CLI also accepts a compiler shared by a workspace containing the project. Install Node.js types for TypeScript applications as needed.
 
 Add scripts to the application package:
 
