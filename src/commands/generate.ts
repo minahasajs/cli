@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { Application, OpenapiDocument, JSONValue } from 'minahasa';
 import { CliError } from '../utils/cli-error.js';
-import { loadRuntime } from '../utils/project-runtime.js';
+import { generationEntries, loadRuntime } from '../utils/project-runtime.js';
 import { isRecord } from '../utils/json.js';
 import { writeJsonDocument } from '../utils/write-json-document.js';
 import { createGenerationLoader } from '../utils/app-generation.js';
@@ -67,8 +67,7 @@ function addAsyncapiCompanion(document: OpenapiDocument, filename: string): void
 }
 
 async function generateSpecifications(format: Format): Promise<void> {
-  const candidates = ['./app/minahasa.js', './.minahasa/minahasa.js'];
-  const entry = candidates.find((candidate) => existsSync(candidate));
+  const entry = generationEntries.find((candidate) => existsSync(candidate));
   if (!entry)
     throw new CliError('Cannot find entry point file. ./.minahasa/minahasa.js,./app/minahasa.js');
 

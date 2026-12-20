@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CliError } from './cli-error.js';
@@ -16,6 +16,22 @@ import { findCompiler } from './typescript-compiler.js';
 export interface ProjectRuntime {
   core: ProjectCore;
   api: ProjectCoreRuntime;
+}
+
+export const devEntries = ['./src/minahasa.ts', './app/minahasa.js'] as const;
+export const generationEntries = ['./app/minahasa.js', './.minahasa/minahasa.js'] as const;
+
+export function getBuildEntry(): string {
+  const [typescript, javascript] = devEntries;
+  const isFile = (file: string) => statSync(file, { throwIfNoEntry: false })?.isFile();
+  return !isFile(typescript) && isFile(javascript) ? javascript : typescript;
+}
+
+export function inspectDiagnosticCore(): ProjectCore {
+  const entry = [...devEntries, generationEntries[1]].find((file) => existsSync(file));
+  if (entry) return inspectRuntimeCore(entry);
+  const probe = resolve('minahasa.js');
+  return inspectProjectCore(probe, moduleFormat(probe, '') === 'module' ? 'import' : 'require');
 }
 
 export function loadCoreApi(core: ProjectCore): Promise<ProjectCoreRuntime> {

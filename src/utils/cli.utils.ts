@@ -22,6 +22,7 @@ export function parsePort(value: string): number {
 export const cli = {
   isInteractive: () =>
     Boolean(
+      process.stdin.isTTY &&
       process.stdout.isTTY &&
       process.stderr.isTTY &&
       process.env['TERM'] !== 'dumb' &&

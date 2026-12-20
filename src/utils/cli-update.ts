@@ -15,6 +15,7 @@ interface UpdateRequest {
   update: Extract<CliUpdateCheck, { status: 'update' }>;
   decision: 'yes' | 'no' | 'cancel';
   requiredApiVersion?: number;
+  diagnostic?: boolean;
 }
 
 export type UpdateResult =
@@ -84,8 +85,9 @@ export async function executeCliUpdate(request: UpdateRequest): Promise<UpdateRe
   if (!before || before.release.version !== currentVersion) return stop(invalid);
 
   const eligible = supportsCliUpdate(latest, api) && semver.gt(latest.version, currentVersion);
+  const fallbackApi = request.diagnostic ? undefined : api;
   const fallback = (warning?: string): UpdateResult => {
-    if (!supportsCliUpdate(before.release, api)) {
+    if (!supportsCliUpdate(before.release, fallbackApi)) {
       const advice = eligible
         ? `Run npm install -g @minahasa.js/cli@${latest.version}.`
         : 'Use npm view @minahasa.js/cli versions to find a compatible release.';
@@ -146,7 +148,7 @@ export async function executeCliUpdate(request: UpdateRequest): Promise<UpdateRe
       if (
         after &&
         after.release.version === currentVersion &&
-        supportsCliUpdate(after.release, api) &&
+        supportsCliUpdate(after.release, fallbackApi) &&
         packageSnapshot(after.directory) === snapshot
       )
         return fallback(warning);

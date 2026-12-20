@@ -1,16 +1,8 @@
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
 import type { Command } from 'commander';
 import { inspectCliInstallation } from '../utils/cli-installation.js';
-import { moduleFormat } from '../utils/module-format.js';
 import { getSelfPackageInfo } from '../utils/package-info.js';
-import {
-  inspectProjectCore,
-  ProjectCoreError,
-  validateProjectCore,
-  type ProjectCore,
-} from '../utils/project-core.js';
-import { inspectRuntimeCore } from '../utils/project-runtime.js';
+import { ProjectCoreError, validateProjectCore, type ProjectCore } from '../utils/project-core.js';
+import { inspectDiagnosticCore } from '../utils/project-runtime.js';
 
 function printInfo(): void {
   const self = getSelfPackageInfo();
@@ -29,16 +21,7 @@ function printInfo(): void {
   let metadata: Pick<ProjectCore, 'version' | 'apiVersion'> | undefined;
   let compatibility: string;
   try {
-    let core: ProjectCore;
-    const entry = ['src/minahasa.ts', 'app/minahasa.js', '.minahasa/minahasa.js'].find((file) =>
-      existsSync(file),
-    );
-    if (entry) {
-      core = inspectRuntimeCore(entry);
-    } else {
-      const probe = resolve('minahasa.js');
-      core = inspectProjectCore(probe, moduleFormat(probe, '') === 'module' ? 'import' : 'require');
-    }
+    const core = inspectDiagnosticCore();
     metadata = core;
     validateProjectCore(core, supported);
     compatibility = 'compatible (API metadata)';

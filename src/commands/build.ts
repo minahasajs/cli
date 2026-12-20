@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { constants } from 'node:os';
 import path from 'node:path';
 import { styleText } from 'node:util';
@@ -9,7 +9,7 @@ import { createSpinner } from 'nanospinner';
 import { CliError } from '../utils/cli-error.js';
 import { cli } from '../utils/cli.utils.js';
 import { resolveCompiler } from '../utils/typescript-compiler.js';
-import { loadRuntime } from '../utils/project-runtime.js';
+import { getBuildEntry, loadRuntime } from '../utils/project-runtime.js';
 import { cp, readFile, rm, writeFile } from 'node:fs/promises';
 
 async function compileConfig(cwd: string, outDir: string, format: 'esm' | 'cjs'): Promise<void> {
@@ -42,9 +42,8 @@ async function compileConfig(cwd: string, outDir: string, format: 'esm' | 'cjs')
 async function compileProject(): Promise<void> {
   const cwd = process.cwd();
   const appDir = path.join(cwd, 'app');
-  const javascript =
-    !statSync(path.join(cwd, 'src', 'minahasa.ts'), { throwIfNoEntry: false })?.isFile() &&
-    statSync(path.join(appDir, 'minahasa.js'), { throwIfNoEntry: false })?.isFile() === true;
+  const entry = getBuildEntry();
+  const javascript = entry.endsWith('.js');
   const { stderr } = process;
   const interactive = cli.isInteractive();
 
@@ -83,9 +82,6 @@ async function compileProject(): Promise<void> {
   const configName = 'minahasa.config.js';
 
   try {
-    const entry = javascript
-      ? path.join(appDir, 'minahasa.js')
-      : path.join(cwd, 'src', 'minahasa.ts');
     const { core } = await loadRuntime(entry);
     const format = core.mode === 'import' ? 'esm' : 'cjs';
     if (javascript) {

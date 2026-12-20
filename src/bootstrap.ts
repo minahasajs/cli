@@ -1,13 +1,12 @@
 import { dirname, resolve } from 'node:path';
 import type { Minahasa, MinahasaConfig } from 'minahasa';
 import { CliError } from './utils/cli-error.js';
-import { loadRuntime } from './utils/project-runtime.js';
+import { devEntries, loadRuntime } from './utils/project-runtime.js';
 import { createGenerationLoader, cleanupRejectedApp } from './utils/app-generation.js';
 import { releaseAppSnapshot } from './utils/import-virtual-host.js';
 import { watchVirtualHosts, type VirtualHostWatcher } from './utils/watch-virtual-host.js';
 import { existsSync } from 'node:fs';
 import { importFunction } from './utils/import-user-config.js';
-import { cli } from './utils/cli.utils.js';
 import { resolveClusterMode, type WorkerCount } from './utils/cluster-options.js';
 import nodeCluster from 'node:cluster';
 import type { ClusterLaunchOptions, ClusterManager } from './cluster-manager.js';
@@ -36,8 +35,6 @@ export async function bootstrap(
   },
 ): Promise<Minahasa | ClusterManager> {
   const worker = nodeCluster.isWorker;
-  if (!worker && cli.isInteractive()) cli.clearScreen({ scrollback: true });
-
   const development = mode === 'development';
   const appRoot = development ? process.cwd() : undefined;
   process.env['NODE_ENV'] = mode;
@@ -52,9 +49,7 @@ export async function bootstrap(
   delete process.env['MINAHASA_LISTEN_PORT'];
   delete process.env['MINAHASA_LISTEN_HOST'];
 
-  const candidates = development
-    ? ['./src/minahasa.ts', './app/minahasa.js']
-    : ['./.minahasa/minahasa.js'];
+  const candidates = development ? devEntries : ['./.minahasa/minahasa.js'];
   const entryPoint = context?.launch?.entryPoint ?? candidates.find((file) => existsSync(file));
   if (!entryPoint)
     throw new CliError(
