@@ -5,6 +5,12 @@ import { type Minahasa } from 'minahasa';
 import type { SourceSnapshot } from './utils/dev-source-snapshot.js';
 import type { AppReloader } from './utils/app-reloader.js';
 import { StartupOutput } from './utils/startup-output.js';
+import type { DevEnvironmentSnapshot } from './utils/dev-environment.js';
+
+type WorkerBootstrap = {
+  snapshot: SourceSnapshot | undefined;
+  environment: DevEnvironmentSnapshot | undefined;
+};
 
 async function run(): Promise<void> {
   if (!cluster.isWorker)
@@ -22,9 +28,9 @@ async function run(): Promise<void> {
   let shutdown: Promise<void> | undefined;
   let reloader: AppReloader | undefined;
   let queue = Promise.resolve();
-  let receiveSnapshot!: (snapshot: SourceSnapshot | undefined) => void;
-  const initialSnapshot = new Promise<SourceSnapshot | undefined>((resolve) => {
-    receiveSnapshot = resolve;
+  let receiveBootstrap!: (input: WorkerBootstrap) => void;
+  const initialBootstrap = new Promise<WorkerBootstrap>((resolve) => {
+    receiveBootstrap = resolve;
   });
   const stop = (): void => {
     if (!app || shutdown) return;
@@ -44,9 +50,11 @@ async function run(): Promise<void> {
         return;
       }
       if (message.type === 'minahasa:bootstrap') {
-        receiveSnapshot(
-          'snapshot' in message ? (message.snapshot as SourceSnapshot | undefined) : undefined,
-        );
+        receiveBootstrap({
+          snapshot: 'snapshot' in message ? (message.snapshot as SourceSnapshot) : undefined,
+          environment:
+            'environment' in message ? (message.environment as DevEnvironmentSnapshot) : undefined,
+        });
         return;
       }
       if (message.type === 'minahasa:reload' && 'id' in message && 'phase' in message) {
@@ -58,6 +66,9 @@ async function run(): Promise<void> {
               case 'prepare':
                 await reloader.prepare(
                   'snapshot' in message ? (message.snapshot as SourceSnapshot) : undefined,
+                  'environment' in message
+                    ? (message.environment as DevEnvironmentSnapshot)
+                    : undefined,
                 );
                 break;
               case 'pause':
@@ -65,6 +76,9 @@ async function run(): Promise<void> {
                 break;
               case 'activate':
                 await reloader.activate();
+                break;
+              case 'retire':
+                await reloader.retire();
                 break;
               case 'resume':
                 reloader.resume();
@@ -86,7 +100,12 @@ async function run(): Promise<void> {
           .catch((error: unknown) => {
             process.send?.({
               id: message.id,
-              error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+              error:
+                'redact' in message && message.redact === true
+                  ? `Development environment reload failed during ${String(message.phase)}.`
+                  : error instanceof Error
+                    ? (error.stack ?? error.message)
+                    : String(error),
             });
           });
         return;
@@ -107,12 +126,12 @@ async function run(): Promise<void> {
     stop();
   });
   process.send?.({ type: 'minahasa:bootstrap' });
-  const snapshot = await initialSnapshot;
+  const initial = await initialBootstrap;
   const instance = await bootstrap(
     options.mode,
     { host: options.host, port: options.port },
     {
-      snapshot,
+      ...initial,
       startupOutput,
       onReloader(value) {
         reloader = value;

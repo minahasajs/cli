@@ -5,6 +5,11 @@ import { captureDevSources, type SourceSnapshot } from './utils/dev-source-snaps
 import { watchVirtualHosts, type VirtualHostWatcher } from './utils/watch-virtual-host.js';
 import { randomUUID } from 'node:crypto';
 import { forwardWorkerOutput, logPrimary, logWorker, workerLabel } from './utils/cli-logger.js';
+import {
+  environmentKey,
+  type DevEnvironment,
+  type DevEnvironmentSnapshot,
+} from './utils/dev-environment.js';
 
 const MAX_RESTARTS = 5;
 const RESTART_WINDOW_MS = 60_000;
@@ -28,15 +33,22 @@ type WorkerSlot = {
   hosts?: HostList;
 };
 
+type ReloadCommand = {
+  snapshot?: SourceSnapshot;
+  environment?: DevEnvironmentSnapshot | undefined;
+  redact?: boolean;
+};
+
 /** Own worker creation and bounded recovery for one CLI invocation. */
 export class ClusterManager {
   private readonly slots: WorkerSlot[] = [];
   private snapshot: SourceSnapshot | undefined;
+  private environment: DevEnvironmentSnapshot | undefined;
   private watcher: VirtualHostWatcher | undefined;
   private readonly abort = new AbortController();
   private readonly pendingCommands = new Set<() => void>();
   private reloading: Promise<void> | undefined;
-  private reloadQueued = false;
+  private queuedFiles: Set<string> | undefined;
   private shutdownSignal: NodeJS.Signals | undefined;
   private stopping = false;
   private ready = false;
@@ -56,7 +68,11 @@ export class ClusterManager {
     private readonly onShutdown?: (signal?: NodeJS.Signals) => Promise<void>,
     private readonly entryPoint?: string,
     private readonly onReady?: (hosts: HostList | undefined, host: string) => void,
-  ) {}
+    private readonly appRoot?: string,
+    private readonly devEnvironment?: { reader: DevEnvironment; initial: DevEnvironmentSnapshot },
+  ) {
+    this.environment = devEnvironment?.initial;
+  }
 
   async start(): Promise<this> {
     if (!cluster.isPrimary)
@@ -76,13 +92,15 @@ export class ClusterManager {
     try {
       if (this.options.mode === 'development' && this.entryPoint) {
         this.watcher = watchVirtualHosts(this.entryPoint, {
+          appRoot: this.appRoot,
           signal: this.abort.signal,
-          onReload: () => {
+          onReload: (files) => {
             if (!this.ready || !this.servingWorkersReady()) {
-              this.reloadQueued = true;
+              this.queuedFiles ??= new Set();
+              for (const file of files) this.queuedFiles.add(file);
               return;
             }
-            return this.reload();
+            return this.reload(files);
           },
           onError: (error) => logPrimary('error', 'Failed to reload cluster:', error.message),
         });
@@ -102,7 +120,18 @@ export class ClusterManager {
 
   private launch(slot: WorkerSlot): void {
     if (this.stopping) return;
-    const worker = cluster.fork({ MINAHASA_CLUSTER_BOOTSTRAP: JSON.stringify(this.options) });
+    const options: NodeJS.ProcessEnv = { MINAHASA_CLUSTER_BOOTSTRAP: JSON.stringify(this.options) };
+    if (this.devEnvironment) {
+      // The primary keeps its startup environment for process hooks. Strip its
+      // file-owned keys from the fork so a deleted key cannot reappear in a replacement.
+      const inherited = new Set(
+        this.devEnvironment.initial.entries.map(([key]) => environmentKey(key)),
+      );
+      for (const key of Object.keys(process.env)) {
+        if (inherited.has(environmentKey(key))) options[key] = undefined;
+      }
+    }
+    const worker = cluster.fork(options);
     slot.worker = worker;
     slot.ready = false;
     forwardWorkerOutput(worker.process.stdout, process.stdout, workerLabel(worker));
@@ -121,7 +150,7 @@ export class ClusterManager {
         message.type === 'minahasa:bootstrap'
       ) {
         worker.send(
-          { type: 'minahasa:bootstrap', snapshot: this.snapshot },
+          { type: 'minahasa:bootstrap', snapshot: this.snapshot, environment: this.environment },
           (error: Error | null) => {
             if (error && !worker.isDead()) worker.process.kill('SIGKILL');
           },
@@ -170,9 +199,10 @@ export class ClusterManager {
           });
         }
       }
-      if (this.ready && this.reloadQueued && this.servingWorkersReady()) {
-        this.reloadQueued = false;
-        void this.watcher?.reload();
+      if (this.ready && this.queuedFiles && this.servingWorkersReady()) {
+        const files = [...this.queuedFiles];
+        this.queuedFiles = undefined;
+        void this.watcher?.reload(files);
       }
     });
     worker.on('error', (error) => {
@@ -236,7 +266,7 @@ export class ClusterManager {
     );
   }
 
-  private command(worker: Worker, phase: string, snapshot?: SourceSnapshot): Promise<void> {
+  private command(worker: Worker, phase: string, payload?: ReloadCommand): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const id = randomUUID();
       const finish = (error?: Error) => {
@@ -273,7 +303,7 @@ export class ClusterManager {
         return;
       }
       try {
-        worker.send({ type: 'minahasa:reload', id, phase, snapshot }, (error: Error | null) => {
+        worker.send({ type: 'minahasa:reload', id, phase, ...payload }, (error: Error | null) => {
           if (error) finish(error);
         });
       } catch (error) {
@@ -282,48 +312,69 @@ export class ClusterManager {
     });
   }
 
-  private async phase(phase: string, snapshot?: SourceSnapshot): Promise<void> {
+  private async phase(phase: string, payload?: ReloadCommand, recover = false): Promise<void> {
     const workers = this.slots
       .map((slot) => slot.worker)
       .filter((worker): worker is Worker => !!worker && !worker.isDead());
     const result = await Promise.allSettled(
-      workers.map((worker) => this.command(worker, phase, snapshot)),
+      workers.map((worker) =>
+        this.command(worker, phase, payload).catch((error: unknown) => {
+          if (!recover) throw error;
+          if (!this.stopping && !worker.isDead()) {
+            logWorker(
+              worker,
+              'error',
+              `Could not ${phase} after env reload failure. Replacing worker.`,
+            );
+            worker.process.kill('SIGKILL');
+          }
+        }),
+      ),
     );
     const failure = result.find((entry) => entry.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
   }
 
-  private reload(): Promise<void> {
+  private reload(files: readonly string[]): Promise<void> {
     if (this.reloading) return this.reloading;
     this.reloading = (async () => {
       if (this.stopping || !this.entryPoint) return;
       const previous = this.snapshot;
+      const envReload = this.devEnvironment?.reader.changed(files) === true;
+      const phaseOptions = envReload ? { redact: true } : undefined;
       let paused = false,
         committed = false;
       try {
+        const environment = envReload
+          ? await this.devEnvironment!.reader.read(this.abort.signal)
+          : undefined;
         const snapshot = await captureDevSources(this.entryPoint, this.abort.signal);
         if (this.stopping) return;
         logPrimary('log', 'Reloading cluster workers.');
-        await this.phase('prepare', snapshot);
+        // Env preparation gates and drains each worker before it imports the candidate.
+        paused = envReload;
+        await this.phase('prepare', { snapshot, environment, ...phaseOptions });
         paused = true;
-        await this.phase('pause');
-        await this.phase('activate');
+        await this.phase('pause', phaseOptions);
+        await this.phase('activate', phaseOptions);
         this.snapshot = snapshot;
+        if (environment) this.environment = environment;
         committed = true;
-        await this.phase('resume');
-        await this.phase('finalize');
+        if (envReload) await this.phase('retire', phaseOptions);
+        await this.phase('resume', phaseOptions);
+        await this.phase('finalize', phaseOptions);
         logPrimary('log', 'Reloaded all cluster workers.');
       } catch (error) {
         if (this.stopping) return;
         try {
           if (committed) {
-            await this.phase('resume');
-            await this.phase('finalize');
+            await this.phase('resume', phaseOptions, envReload);
+            await this.phase('finalize', phaseOptions, envReload);
           } else if (paused) {
             this.snapshot = previous;
-            await this.phase('rollback');
-            await this.phase('resume');
-            await this.phase('finalize');
+            await this.phase('rollback', phaseOptions, envReload);
+            await this.phase('resume', phaseOptions, envReload);
+            await this.phase('finalize', phaseOptions, envReload);
           } else await this.phase('discard');
         } catch (recoveryError) {
           logPrimary('error', 'Failed to restore cluster workers:', recoveryError);

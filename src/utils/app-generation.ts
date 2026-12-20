@@ -16,11 +16,12 @@ export type Generation = {
   snapshot: SourceSnapshot | undefined;
 };
 
-export async function cleanupRejectedApp(definition: AppDefinition): Promise<void> {
+export async function cleanupRejectedApp(definition: AppDefinition, redact = false): Promise<void> {
   try {
     await definition.onShutdown?.();
   } catch (error) {
-    console.error('Error cleaning up rejected application:', error);
+    if (redact) console.error('Error cleaning up rejected application.');
+    else console.error('Error cleaning up rejected application:', error);
   }
 }
 
@@ -35,6 +36,7 @@ export function createGenerationLoader(entry: string) {
   return async (
     snapshot?: SourceSnapshot,
     start?: (definition: AppDefinition) => Promise<void>,
+    redact = false,
   ): Promise<Generation> => {
     let definition: AppDefinition | undefined;
     try {
@@ -47,7 +49,7 @@ export function createGenerationLoader(entry: string) {
       }
       return { definition, manager: createManager(definition), snapshot };
     } catch (error) {
-      if (definition) await cleanupRejectedApp(definition);
+      if (definition) await cleanupRejectedApp(definition, redact);
       releaseAppSnapshot(snapshot);
       // Preserve user exceptions and their original source-mapped stacks.
       if (error instanceof Error && error.name === 'MinahasaError')

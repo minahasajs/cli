@@ -22,6 +22,11 @@ import { AppReloader } from './utils/app-reloader.js';
 import type { SourceSnapshot } from './utils/dev-source-snapshot.js';
 import { logProcess } from './utils/cli-logger.js';
 import { StartupOutput } from './utils/startup-output.js';
+import {
+  DevEnvironment,
+  applyEnvironment,
+  type DevEnvironmentSnapshot,
+} from './utils/dev-environment.js';
 
 export type BootstrapOptions = { host?: string; port?: number; workers?: WorkerCount };
 
@@ -30,6 +35,7 @@ export async function bootstrap(
   options: BootstrapOptions = {},
   context?: {
     snapshot?: SourceSnapshot | undefined;
+    environment?: DevEnvironmentSnapshot | undefined;
     onReloader?: (reloader: AppReloader) => void;
     startupOutput?: StartupOutput;
   },
@@ -38,6 +44,7 @@ export async function bootstrap(
   if (!worker && cli.isInteractive()) cli.clearScreen({ scrollback: true });
 
   const development = mode === 'development';
+  const appRoot = development ? process.cwd() : undefined;
   process.env['NODE_ENV'] = mode;
   if (development) {
     process.env['MINAHASA_DEV'] = 'true';
@@ -50,7 +57,13 @@ export async function bootstrap(
   delete process.env['MINAHASA_LISTEN_PORT'];
   delete process.env['MINAHASA_LISTEN_HOST'];
 
-  const { loadedFiles } = envLoader({ nodeEnv: mode });
+  const devEnvironment = appRoot && !worker ? new DevEnvironment(appRoot) : undefined;
+  const initialEnvironment =
+    context?.environment ?? (devEnvironment ? await devEnvironment.read() : undefined);
+  if (development && !initialEnvironment)
+    throw new MinahasaError('Cluster development environment is missing.');
+  const { loadedFiles } = initialEnvironment ?? envLoader({ nodeEnv: mode });
+  if (initialEnvironment) applyEnvironment(initialEnvironment.entries);
 
   const candidates = development
     ? ['./src/minahasa.ts', './app/minahasa.js']
@@ -116,6 +129,10 @@ export async function bootstrap(
             host: boundHost,
             workers: cluster.workers,
           }),
+        appRoot,
+        devEnvironment && initialEnvironment
+          ? { reader: devEnvironment, initial: initialEnvironment }
+          : undefined,
       ).start();
     } catch (error) {
       await lifecycles.primary.shutdown();
@@ -151,7 +168,7 @@ export async function bootstrap(
       throw error;
     }
 
-    const reloader = new AppReloader(app, load, initial);
+    const reloader = new AppReloader(app, load, initial, initialEnvironment);
     const stopWatching = new AbortController();
     let watcher: VirtualHostWatcher | undefined;
     detach();
@@ -181,10 +198,18 @@ export async function bootstrap(
       context?.onReloader?.(reloader);
       if (development && !worker)
         watcher = watchVirtualHosts(entryPoint, {
+          appRoot,
           signal: stopWatching.signal,
-          onReload: (changedFiles) => reloader.reload(changedFiles, stopWatching.signal),
+          onReload: async (changedFiles) => {
+            const signal = stopWatching.signal;
+            const environment = devEnvironment?.changed(changedFiles)
+              ? await devEnvironment.read(signal)
+              : undefined;
+            await reloader.reload(changedFiles, signal, environment);
+          },
           onError: (error) => {
-            console.error('Failed to reload application:', error.message);
+            if (!stopWatching.signal.aborted)
+              console.error('Failed to reload application:', error.message);
           },
         });
 
