@@ -51,11 +51,13 @@
   "dependencies": {
     "commander": "^15.1.0",
     "esbuild": "^0.28.2",
-    "nanospinner": "^1.2.2"
+    "nanospinner": "^1.2.2",
+    "semver": "^7.7.4"
   },
   "devDependencies": {
     "@commander-js/extra-typings": "^15.1.0",
     "@types/node": "^26.6.12",
+    "@types/semver": "^7.7.1",
     "minahasa": "0.0.14",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2"

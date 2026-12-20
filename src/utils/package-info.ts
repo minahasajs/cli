@@ -10,6 +10,17 @@ export interface PackageInfo {
   supportedCliApiVersions?: readonly number[];
 }
 
+export function isSupportedCliApiVersions(value: unknown): value is readonly number[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    Array.from(value).every(
+      (version) => typeof version === 'number' && Number.isSafeInteger(version) && version > 0,
+    ) &&
+    new Set(value).size === value.length
+  );
+}
+
 function readValidPackageJson(pkgPath: string): PackageInfo | null {
   if (!fs.existsSync(pkgPath)) return null;
 

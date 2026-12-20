@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isRecord } from './json.js';
 import { CliError } from './cli-error.js';
-import { getSelfPackageDirectory } from './package-info.js';
+import { getSelfPackageDirectory, isSupportedCliApiVersions } from './package-info.js';
 
 export type CoreResolutionMode = 'import' | 'require';
 
@@ -182,12 +182,7 @@ export function validateProjectCore(
   core: ProjectCore,
   supportedApiVersions: readonly number[],
 ): void {
-  if (
-    !Array.isArray(supportedApiVersions) ||
-    !supportedApiVersions.length ||
-    !Array.from(supportedApiVersions).every(isApiVersion) ||
-    new Set(supportedApiVersions).size !== supportedApiVersions.length
-  ) {
+  if (!isSupportedCliApiVersions(supportedApiVersions)) {
     throw new ProjectCoreError(
       'INVALID_CLI_API_SUPPORT',
       'Supported CLI API versions must be a nonempty list of unique positive integers.',

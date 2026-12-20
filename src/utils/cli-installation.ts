@@ -7,7 +7,7 @@ import { getSelfPackageDirectory, getSelfPackageInfo } from './package-info.js';
 const cliPackage = '@minahasa.js/cli';
 const windows = process.platform === 'win32';
 
-type CliInstallation =
+export type CliInstallation =
   | { kind: 'global'; root: string }
   | { kind: 'local'; directory: string; saveFlag?: string }
   | { kind: 'unknown' };
