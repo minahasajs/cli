@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import packageInfoDirectory from './package-info-directory.cjs';
+import { isRecord } from './json.js';
 
 export interface PackageInfo {
   name: string;
   version: string;
   description?: string;
+  supportedCliApiVersions?: readonly number[];
 }
 
 function readValidPackageJson(pkgPath: string): PackageInfo | null {
@@ -29,7 +31,12 @@ function readValidPackageJson(pkgPath: string): PackageInfo | null {
       return null;
     }
 
-    return description !== undefined ? { name, version, description } : { name, version };
+    const info: PackageInfo = { name, version };
+    if (description !== undefined) info.description = description;
+    const metadata = record['minahasa'];
+    const versions = isRecord(metadata) && metadata['supportedCliApiVersions'];
+    if (Array.isArray(versions)) info.supportedCliApiVersions = versions;
+    return info;
   } catch {
     return null;
   }

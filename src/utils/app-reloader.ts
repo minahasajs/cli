@@ -3,7 +3,8 @@ import {
   type createGenerationLoader,
   type Generation,
 } from './app-generation.js';
-import { type Minahasa, MinahasaError } from 'minahasa';
+import type { Minahasa } from 'minahasa';
+import { CliError } from './cli-error.js';
 import { releaseAppSnapshot } from './import-virtual-host.js';
 import type { SourceSnapshot } from './dev-source-snapshot.js';
 import { EnvironmentSwitch, type DevEnvironmentSnapshot } from './dev-environment.js';
@@ -30,9 +31,9 @@ export class AppReloader {
   }
 
   async prepare(snapshot?: SourceSnapshot, environment?: DevEnvironmentSnapshot): Promise<void> {
-    if (this.candidate) throw new MinahasaError('A development reload is already prepared.');
+    if (this.candidate) throw new CliError('A development reload is already prepared.');
     if (environment) {
-      if (!this.environment) throw new MinahasaError('Active development environment is missing.');
+      if (!this.environment) throw new CliError('Active development environment is missing.');
       this.environmentChange = {
         snapshot: environment,
         values: new EnvironmentSwitch(this.environment, environment),
@@ -84,7 +85,7 @@ export class AppReloader {
 
   async activate(): Promise<void> {
     if (!this.paused || !this.candidate)
-      throw new MinahasaError('No paused development reload is prepared.');
+      throw new CliError('No paused development reload is prepared.');
     this.environmentChange?.values.useCandidate();
     await this.candidate.definition.onStartup?.();
     await this.app.activateVirtualHosts(this.candidate.manager);
@@ -106,8 +107,7 @@ export class AppReloader {
   }
 
   resume(): void {
-    if (!this.current)
-      throw new MinahasaError('No application is available after development reload.');
+    if (!this.current) throw new CliError('No application is available after development reload.');
     this.app.setReloading(false);
   }
 
@@ -209,8 +209,7 @@ export class AppReloader {
           console.error('Failed to restore previous application after an env reload.');
         else console.error('Failed to restore previous application:', recoveryError);
       }
-      if (environment)
-        throw new MinahasaError(`Development environment reload failed during ${stage}.`);
+      if (environment) throw new CliError(`Development environment reload failed during ${stage}.`);
       throw error;
     }
   }

@@ -43,8 +43,10 @@
     "url": "https://github.com/minahasajs/cli/issues"
   },
   "homepage": "https://github.com/minahasajs/cli#readme",
-  "peerDependencies": {
-    "minahasa": "0.0.14"
+  "minahasa": {
+    "supportedCliApiVersions": [
+      1
+    ]
   },
   "dependencies": {
     "commander": "^15.1.0",

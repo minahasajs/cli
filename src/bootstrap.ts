@@ -1,13 +1,7 @@
 import { dirname, resolve } from 'node:path';
-import {
-  Minahasa,
-  MinahasaError,
-  type MinahasaConfig,
-  minahasaDefaultOptions,
-  envLoader,
-  portChecker,
-  printBanner,
-} from 'minahasa';
+import type { Minahasa, MinahasaConfig } from 'minahasa';
+import { CliError } from './utils/cli-error.js';
+import { loadRuntime } from './utils/project-runtime.js';
 import { createGenerationLoader, cleanupRejectedApp } from './utils/app-generation.js';
 import { releaseAppSnapshot } from './utils/import-virtual-host.js';
 import { watchVirtualHosts, type VirtualHostWatcher } from './utils/watch-virtual-host.js';
@@ -16,7 +10,7 @@ import { importFunction } from './utils/import-user-config.js';
 import { cli } from './utils/cli.utils.js';
 import { resolveClusterMode, type WorkerCount } from './utils/cluster-options.js';
 import nodeCluster from 'node:cluster';
-import type { ClusterManager } from './cluster-manager.js';
+import type { ClusterLaunchOptions, ClusterManager } from './cluster-manager.js';
 import { createProcessLifecycles } from './utils/process-lifecycle.js';
 import { AppReloader } from './utils/app-reloader.js';
 import type { SourceSnapshot } from './utils/dev-source-snapshot.js';
@@ -34,6 +28,7 @@ export async function bootstrap(
   mode: 'development' | 'production',
   options: BootstrapOptions = {},
   context?: {
+    launch?: ClusterLaunchOptions;
     snapshot?: SourceSnapshot | undefined;
     environment?: DevEnvironmentSnapshot | undefined;
     onReloader?: (reloader: AppReloader) => void;
@@ -57,30 +52,32 @@ export async function bootstrap(
   delete process.env['MINAHASA_LISTEN_PORT'];
   delete process.env['MINAHASA_LISTEN_HOST'];
 
-  const devEnvironment = appRoot && !worker ? new DevEnvironment(appRoot) : undefined;
-  const initialEnvironment =
-    context?.environment ?? (devEnvironment ? await devEnvironment.read() : undefined);
-  if (development && !initialEnvironment)
-    throw new MinahasaError('Cluster development environment is missing.');
-  const { loadedFiles } = initialEnvironment ?? envLoader({ nodeEnv: mode });
-  if (initialEnvironment) applyEnvironment(initialEnvironment.entries);
-
   const candidates = development
     ? ['./src/minahasa.ts', './app/minahasa.js']
     : ['./.minahasa/minahasa.js'];
-  const entryPoint = candidates.find((file) => existsSync(file));
+  const entryPoint = context?.launch?.entryPoint ?? candidates.find((file) => existsSync(file));
   if (!entryPoint)
-    throw new MinahasaError(
+    throw new CliError(
       development
         ? `Cannot find entry point file. ${candidates.join(',')}`
         : 'Cannot find built application. Run "minahasa build" first.',
     );
 
+  const runtime = await loadRuntime(entryPoint, context?.snapshot, context?.launch?.core);
+  const { Minahasa, minahasaDefaultOptions, envLoader, portChecker, printBanner } = runtime.api;
+  const devEnvironment = appRoot && !worker ? new DevEnvironment(appRoot, runtime.core) : undefined;
+  const initialEnvironment =
+    context?.environment ?? (devEnvironment ? await devEnvironment.read() : undefined);
+  if (development && !initialEnvironment)
+    throw new CliError('Cluster development environment is missing.');
+  const { loadedFiles } = initialEnvironment ?? envLoader({ nodeEnv: mode });
+  if (initialEnvironment) applyEnvironment(initialEnvironment.entries);
+
   const configPath = development
     ? ['minahasa.config.ts', 'minahasa.config.js'].find((file) => existsSync(file))
     : './.minahasa/minahasa.config.js';
   if (!development && !existsSync(configPath!))
-    throw new MinahasaError(
+    throw new CliError(
       'Built configuration is missing. Run "minahasa build" again to regenerate production output.',
     );
 
@@ -94,7 +91,7 @@ export async function bootstrap(
       ? imported.default
       : imported;
   if (typeof userConfig !== 'object' || userConfig === null || Array.isArray(userConfig))
-    throw new MinahasaError('Expected a configuration object as the default export.');
+    throw new CliError('Expected a configuration object as the default export.');
   const config = userConfig as MinahasaConfig;
   const lifecycles = createProcessLifecycles(config);
 
@@ -121,9 +118,8 @@ export async function bootstrap(
     try {
       await lifecycles.primary.start();
       return await new ClusterManager(
-        { mode, host, port, workers: cluster.workers },
+        { mode, host, port, workers: cluster.workers, entryPoint, core: runtime.core },
         (signal) => lifecycles.primary.shutdown(signal),
-        development ? entryPoint : undefined,
         (hosts, boundHost) =>
           printBanner(hosts, port, 'ready', true, loadedFiles, {
             host: boundHost,
@@ -155,7 +151,7 @@ export async function bootstrap(
   try {
     if (!worker) await lifecycles.primary.start();
     await lifecycles.worker.start();
-    const load = createGenerationLoader(entryPoint);
+    const load = createGenerationLoader(entryPoint, runtime);
     const initial = await load(context?.snapshot, (definition) =>
       startupOutput.capture(() => definition.onStartup?.()),
     );

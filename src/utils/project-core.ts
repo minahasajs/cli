@@ -3,6 +3,7 @@ import { createRequire, registerHooks } from 'node:module';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isRecord } from './json.js';
+import { CliError } from './cli-error.js';
 import { getSelfPackageDirectory } from './package-info.js';
 
 export type CoreResolutionMode = 'import' | 'require';
@@ -25,7 +26,7 @@ type ProjectCoreErrorCode =
   | 'CORE_LOAD_FAILED'
   | 'MISSING_CORE_EXPORT';
 
-export class ProjectCoreError extends Error {
+export class ProjectCoreError extends CliError {
   constructor(
     readonly code: ProjectCoreErrorCode,
     message: string,

@@ -9,7 +9,7 @@ import { registerDevCommand } from './commands/dev.js';
 import { registerBuildCommand } from './commands/build.js';
 import { registerStartCommand } from './commands/start.js';
 import { cli } from './utils/cli.utils.js';
-import { MinahasaError } from 'minahasa';
+import { isCliError } from './utils/cli-error.js';
 import { logProcess } from './utils/cli-logger.js';
 
 const args = process.argv.slice(2);
@@ -31,7 +31,7 @@ registerStartCommand(program);
 try {
   await program.parseAsync(args.length === 0 ? ['--help'] : args, { from: 'user' });
 } catch (error) {
-  if (error instanceof MinahasaError) {
+  if (isCliError(error)) {
     program.error(
       `[process PID ${process.pid}] ${cli.isInteractive() ? styleText('red', error.message) : error.message}`,
     );

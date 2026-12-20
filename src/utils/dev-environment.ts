@@ -1,6 +1,7 @@
 import { basename, dirname } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { MinahasaError } from 'minahasa';
+import { CliError } from './cli-error.js';
+import type { ProjectCore } from './project-core.js';
 import { isEnvFileName } from './watch-virtual-host.js';
 
 type EnvEntry = readonly [key: string, value: string];
@@ -32,7 +33,10 @@ export function environmentKey(key: string): string {
 export class DevEnvironment {
   private readonly inherited = { ...process.env };
 
-  constructor(private readonly root: string) {}
+  constructor(
+    private readonly root: string,
+    private readonly core: ProjectCore,
+  ) {}
 
   changed(files: readonly string[]): boolean {
     return files.some(
@@ -44,10 +48,10 @@ export class DevEnvironment {
 
   async read(signal?: AbortSignal): Promise<DevEnvironmentSnapshot> {
     signal?.throwIfAborted();
-    const failure = new MinahasaError('Could not read the development environment files.');
+    const failure = new CliError('Could not read the development environment files.');
     const worker = new Worker(new URL('./read-dev-environment.js', import.meta.url), {
       env: this.inherited,
-      workerData: this.root,
+      workerData: { root: this.root, core: this.core },
       execArgv: [],
     });
     const abort = () => void worker.terminate();

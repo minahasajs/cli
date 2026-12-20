@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { MinahasaError } from 'minahasa';
+import { CliError } from './cli-error.js';
 import { getSelfPackageDirectory } from './package-info.js';
 
 function includesWorkspacePackage(root: string, consumer: string): boolean {
@@ -72,7 +72,7 @@ function findTypeScriptManifest(cwd: string): string | undefined {
 export function resolveCompiler(cwd: string): string {
   const binary = findCompiler(cwd);
   if (!binary)
-    throw new MinahasaError(
+    throw new CliError(
       'TypeScript is not installed in this project. Run npm i -D typescript and try again.',
     );
   return binary;
@@ -93,15 +93,15 @@ export function findCompiler(cwd: string): string | undefined {
 
     entry = metadata?.bin?.tsc;
   } catch (error) {
-    throw new MinahasaError(invalidInstallation, { cause: error });
+    throw new CliError(invalidInstallation, { cause: error });
   }
 
-  if (typeof entry !== 'string' || entry.length === 0) throw new MinahasaError(invalidInstallation);
+  if (typeof entry !== 'string' || entry.length === 0) throw new CliError(invalidInstallation);
 
   const binary = path.resolve(path.dirname(manifest), entry);
 
   if (!statSync(binary, { throwIfNoEntry: false })?.isFile())
-    throw new MinahasaError(invalidInstallation);
+    throw new CliError(invalidInstallation);
 
   return binary;
 }

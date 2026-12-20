@@ -1,4 +1,5 @@
-import { MinahasaError, type MinahasaConfig } from 'minahasa';
+import type { MinahasaConfig } from 'minahasa';
+import { CliError } from './cli-error.js';
 
 class ProcessLifecycle {
   private startup: Promise<void> | undefined;
@@ -33,7 +34,7 @@ export function createProcessLifecycles(config: MinahasaConfig) {
     'onWorkerShutdown',
   ] as const) {
     if (config[key] !== undefined && typeof config[key] !== 'function')
-      throw new MinahasaError(`${key} must be a function.`);
+      throw new CliError(`${key} must be a function.`);
   }
   return {
     primary: new ProcessLifecycle(

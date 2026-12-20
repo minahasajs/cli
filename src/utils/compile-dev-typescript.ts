@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { MinahasaError } from 'minahasa';
+import { CliError } from './cli-error.js';
 import { findCompiler } from './typescript-compiler.js';
 
 const run = promisify(execFile);
@@ -62,7 +62,7 @@ export async function compileDevTypeScript(
     } catch (error) {
       const failure = error as Error & { stdout?: string; stderr?: string };
       const detail = failure.stdout?.trim() || failure.stderr?.trim() || failure.message;
-      throw new MinahasaError(`Cannot compile TypeScript with ${config}:\n${detail}`, {
+      throw new CliError(`Cannot compile TypeScript with ${config}:\n${detail}`, {
         cause: error,
       });
     }

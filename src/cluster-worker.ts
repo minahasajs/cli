@@ -1,7 +1,7 @@
 import cluster from 'node:cluster';
 import { bootstrap } from './bootstrap.js';
 import type { ClusterLaunchOptions } from './cluster-manager.js';
-import { type Minahasa } from 'minahasa';
+import type { Minahasa } from 'minahasa';
 import type { SourceSnapshot } from './utils/dev-source-snapshot.js';
 import type { AppReloader } from './utils/app-reloader.js';
 import { StartupOutput } from './utils/startup-output.js';
@@ -132,6 +132,7 @@ async function run(): Promise<void> {
     { host: options.host, port: options.port },
     {
       ...initial,
+      launch: options,
       startupOutput,
       onReloader(value) {
         reloader = value;

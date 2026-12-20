@@ -1,10 +1,11 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
-import { envLoader } from 'minahasa';
+import type { ProjectCore, ProjectCoreRuntime } from './project-core.js';
+import { loadCoreApi } from './project-runtime.js';
 import { environmentKey, reservedDevKeys, type DevEnvironmentSnapshot } from './dev-environment.js';
 
-function read(cwd: string): DevEnvironmentSnapshot {
+function read(cwd: string, { envLoader }: ProjectCoreRuntime): DevEnvironmentSnapshot {
   // Core ignores stat errors. Treat inaccessible files as a failed reload.
   for (const file of ['.env.development.local', '.env.local', '.env.development', '.env']) {
     try {
@@ -55,7 +56,8 @@ function read(cwd: string): DevEnvironmentSnapshot {
 
 if (parentPort) {
   try {
-    parentPort.postMessage(read(workerData as string));
+    const { root, core } = workerData as { root: string; core: ProjectCore };
+    parentPort.postMessage(read(root, await loadCoreApi(core)));
   } catch {
     parentPort.postMessage(null);
   }

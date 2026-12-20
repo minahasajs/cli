@@ -6,9 +6,10 @@ import path from 'node:path';
 import { styleText } from 'node:util';
 import type { Command } from 'commander';
 import { createSpinner } from 'nanospinner';
-import { MinahasaError } from 'minahasa';
+import { CliError } from '../utils/cli-error.js';
 import { cli } from '../utils/cli.utils.js';
 import { resolveCompiler } from '../utils/typescript-compiler.js';
+import { loadRuntime } from '../utils/project-runtime.js';
 import { cp, readFile, rm, writeFile } from 'node:fs/promises';
 
 async function compileConfig(cwd: string, outDir: string, format: 'esm' | 'cjs'): Promise<void> {
@@ -82,20 +83,16 @@ async function compileProject(): Promise<void> {
   const configName = 'minahasa.config.js';
 
   try {
-    let format: 'esm' | 'cjs' = 'esm';
+    const entry = javascript
+      ? path.join(appDir, 'minahasa.js')
+      : path.join(cwd, 'src', 'minahasa.ts');
+    const { core } = await loadRuntime(entry);
+    const format = core.mode === 'import' ? 'esm' : 'cjs';
     if (javascript) {
       if (existsSync(path.join(appDir, configName)))
-        throw new MinahasaError(
+        throw new CliError(
           `Rename app/${configName} to avoid a conflict with the generated configuration.`,
         );
-
-      const manifestPath = [appDir, cwd]
-        .map((dir) => path.join(dir, 'package.json'))
-        .find((file) => existsSync(file));
-      const manifest = manifestPath
-        ? (JSON.parse(await readFile(manifestPath, 'utf8')) as { type?: string } | null)
-        : null;
-      format = manifest?.type === 'module' ? 'esm' : 'cjs';
 
       await rm(outDir, { force: true, recursive: true });
       await cp(appDir, outDir, { recursive: true, dereference: true });
@@ -108,7 +105,7 @@ async function compileProject(): Promise<void> {
     }
 
     if (existsSync(path.join(outDir, configName)))
-      throw new MinahasaError(
+      throw new CliError(
         `Build output contains ${configName}. Rename the source file to avoid a conflict with the generated configuration.`,
       );
 
@@ -132,7 +129,7 @@ async function compileTypeScript(
   const tsconfigBuildPath = path.join(cwd, 'tsconfig.build.json');
   const tsconfigPath = path.join(cwd, 'tsconfig.json');
   if (!existsSync(tsconfigPath))
-    throw new MinahasaError(
+    throw new CliError(
       styleText('red', `Cannot find tsconfig.json: ${styleText('white', tsconfigPath)}`),
     );
 

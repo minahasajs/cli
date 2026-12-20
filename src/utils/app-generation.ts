@@ -1,12 +1,7 @@
-import {
-  applicationProviderKey,
-  MinahasaError,
-  SingleApplicationManager,
-  type IApplicationManager,
-  defineApp,
-  type AppDefinition,
-} from 'minahasa';
+import type { AppDefinition, IApplicationManager } from 'minahasa';
+import { CliError, isCliError } from './cli-error.js';
 
+import type { ProjectRuntime } from './project-runtime.js';
 import type { SourceSnapshot } from './dev-source-snapshot.js';
 import { createAppLoader, releaseAppSnapshot } from './import-virtual-host.js';
 
@@ -25,14 +20,14 @@ export async function cleanupRejectedApp(definition: AppDefinition, redact = fal
   }
 }
 
-function createManager(definition: AppDefinition): IApplicationManager {
-  if (definition.app) return new SingleApplicationManager(definition.app);
+function createManager(definition: AppDefinition, api: ProjectRuntime['api']): IApplicationManager {
+  if (definition.app) return new api.SingleApplicationManager(definition.app);
   const hosts = Object.values(definition.vhosts);
-  return hosts[0]![applicationProviderKey].createManager(hosts);
+  return hosts[0]![api.applicationProviderKey].createManager(hosts);
 }
 
-export function createGenerationLoader(entry: string) {
-  const load = createAppLoader(entry);
+export function createGenerationLoader(entry: string, runtime: ProjectRuntime) {
+  const load = createAppLoader(entry, runtime);
   return async (
     snapshot?: SourceSnapshot,
     start?: (definition: AppDefinition) => Promise<void>,
@@ -41,19 +36,19 @@ export function createGenerationLoader(entry: string) {
     let definition: AppDefinition | undefined;
     try {
       definition = await load(snapshot);
-      if (!definition) throw new MinahasaError('Export { app } or { vhosts } from the entry file.');
+      if (!definition) throw new CliError('Export { app } or { vhosts } from the entry file.');
       // Reload prepares the manager first and defers startup until the old app has drained.
       if (start) {
         await start(definition);
-        defineApp(definition);
+        runtime.api.defineApp(definition);
       }
-      return { definition, manager: createManager(definition), snapshot };
+      return { definition, manager: createManager(definition, runtime.api), snapshot };
     } catch (error) {
       if (definition) await cleanupRejectedApp(definition, redact);
       releaseAppSnapshot(snapshot);
       // Preserve user exceptions and their original source-mapped stacks.
-      if (error instanceof Error && error.name === 'MinahasaError')
-        throw new MinahasaError(`Cannot load ${entry}: ${error.message}`, { cause: error });
+      if (isCliError(error))
+        throw new CliError(`Cannot load ${entry}: ${error.message}`, { cause: error });
       throw error;
     }
   };

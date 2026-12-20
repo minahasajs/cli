@@ -1,13 +1,9 @@
 import type { Command } from 'commander';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import {
-  type Application,
-  MinahasaError,
-  Minahasa,
-  type OpenapiDocument,
-  type JSONValue,
-} from 'minahasa';
+import type { Application, OpenapiDocument, JSONValue } from 'minahasa';
+import { CliError } from '../utils/cli-error.js';
+import { loadRuntime } from '../utils/project-runtime.js';
 import { isRecord } from '../utils/json.js';
 import { writeJsonDocument } from '../utils/write-json-document.js';
 import { createGenerationLoader } from '../utils/app-generation.js';
@@ -74,13 +70,14 @@ async function generateSpecifications(format: Format): Promise<void> {
   const candidates = ['./app/minahasa.js', './.minahasa/minahasa.js'];
   const entry = candidates.find((candidate) => existsSync(candidate));
   if (!entry)
-    throw new MinahasaError(
-      'Cannot find entry point file. ./.minahasa/minahasa.js,./app/minahasa.js',
-    );
+    throw new CliError('Cannot find entry point file. ./.minahasa/minahasa.js,./app/minahasa.js');
 
   const entryPath = resolve(entry);
-  const { definition, manager } = await createGenerationLoader(entry)(undefined, async (app) =>
-    app.onStartup?.(),
+  const runtime = await loadRuntime(entryPath);
+  const { Minahasa } = runtime.api;
+  const { definition, manager } = await createGenerationLoader(entry, runtime)(
+    undefined,
+    async (app) => app.onStartup?.(),
   );
   try {
     const app = new Minahasa({ trustProxy: true }, manager);

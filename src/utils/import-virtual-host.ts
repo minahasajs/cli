@@ -1,9 +1,11 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import * as nodeModule from 'node:module';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MinahasaError, defineApp, type AppDefinition, applicationProviderKey } from 'minahasa';
+import type { AppDefinition } from 'minahasa';
+import { CliError } from './cli-error.js';
+import { loadRuntime, type ProjectRuntime } from './project-runtime.js';
 import { compileDevTypeScript } from './compile-dev-typescript.js';
 import type { SourceSnapshot } from './dev-source-snapshot.js';
 
@@ -63,6 +65,7 @@ const CACHE_BUST_PARAM = '__minahasa_v';
 const commonJsEntries = new Map<string, string>();
 const activeCompilations = new Map<string, ReadonlyMap<string, string> | undefined>();
 const latestCompilations = new Map<string, ReadonlyMap<string, string>>();
+const linkedCoreRoots = new Map<string, string>();
 const snapshots = new Map<string, SourceSnapshot>();
 
 /** Release a retired generation after its handlers and cleanup have finished. */
@@ -149,16 +152,18 @@ function normalizeForCompare(targetPath: string): string {
  * Menghapus cache CommonJS (`require.cache`) untuk seluruh file di dalam
  * direktori consumer (mengabaikan `node_modules`) agar reload watcher selalu fresh.
  */
-function clearConsumerRequireCache(entryFilePath: string): void {
+function clearConsumerRequireCache(entryFilePath: string, coreDirectory: string): void {
   const rootDir = normalizeForCompare(dirname(entryFilePath));
   const rootPrefix = rootDir.endsWith(sep) ? rootDir : `${rootDir}${sep}`;
   const nodeModulesSegment = `${sep}node_modules${sep}`;
+  const corePrefix = normalizeForCompare(coreDirectory) + sep;
 
   for (const cachedKey of Object.keys(cjsRequire.cache)) {
     const normalizedKey = normalizeForCompare(cachedKey);
     if (
       (normalizedKey === rootDir || normalizedKey.startsWith(rootPrefix)) &&
-      !normalizedKey.includes(nodeModulesSegment)
+      !normalizedKey.includes(nodeModulesSegment) &&
+      !normalizedKey.startsWith(corePrefix)
     ) {
       delete cjsRequire.cache[cachedKey];
     }
@@ -173,6 +178,12 @@ function attachCacheBustVersion(result: ResolveResult, version: string | null): 
   if (!version || !result.url.startsWith('file:') || result.url.includes('/node_modules/')) {
     return result;
   }
+
+  // Node can pass a canonical file URL instead of the bare package name
+  // when loading CommonJS through import(). Workspace links lose node_modules.
+  const entry = version.slice(version.indexOf(':') + 1);
+  const coreRoot = linkedCoreRoots.get(entry);
+  if (coreRoot && result.url.startsWith(coreRoot)) return result;
 
   const parsedUrl = new URL(result.url);
   if (parsedUrl.searchParams.get(CACHE_BUST_PARAM) === version) {
@@ -306,7 +317,7 @@ function ensureTsHooks(): void {
           // A captured file can still load after it is removed from disk.
         }
         if (target.href.startsWith(snapshot.root) && extension !== '.node')
-          throw new MinahasaError(`Module not found in development source snapshot: ${specifier}`);
+          throw new CliError(`Module not found in development source snapshot: ${specifier}`);
       }
 
       try {
@@ -468,15 +479,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   );
 }
 
-function hasProvider(value: unknown): boolean {
-  return typeof value === 'object' && value !== null && applicationProviderKey in value;
-}
-
-function isHostMap(value: Record<string, unknown>): boolean {
-  const values = Object.values(value);
-  return values.length > 0 && values.every(hasProvider);
-}
-
 async function assignsHostMap(source: string | undefined): Promise<boolean> {
   if (!source?.includes('module')) return false;
   // Node can synthesize named exports even for module.exports = { main, bad }.
@@ -493,6 +495,7 @@ async function isCommonJsNamespace(
   outer: Record<string, unknown>,
   wrapped: boolean,
   source: string | undefined,
+  hasProvider: (value: unknown) => boolean,
 ): Promise<boolean> {
   if (mod['module.exports'] !== outer) return false;
 
@@ -524,7 +527,15 @@ async function isCommonJsNamespace(
 async function findAppDefinition(
   mod: Record<string, unknown>,
   source: string | undefined,
+  { applicationProviderKey, defineApp }: ProjectRuntime['api'],
 ): Promise<AppDefinition | undefined> {
+  function hasProvider(value: unknown): boolean {
+    return typeof value === 'object' && value !== null && applicationProviderKey in value;
+  }
+  function isHostMap(value: Record<string, unknown>): boolean {
+    const values = Object.values(value);
+    return values.length > 0 && values.every(hasProvider);
+  }
   const outer = mod['default'];
   // A pure map owns its key order, even when hosts are named app, vhosts or default.
   let candidate = isPlainObject(outer) ? outer : undefined;
@@ -532,7 +543,7 @@ async function findAppDefinition(
     const inner = candidate['default'];
     const wrapped = isPlainObject(inner) && !hasProvider(inner);
     if (
-      (await isCommonJsNamespace(mod, candidate, wrapped, source)) ||
+      (await isCommonJsNamespace(mod, candidate, wrapped, source, hasProvider)) ||
       (wrapped && Object.keys(candidate).every((key) => key === 'default' || key === '__esModule'))
     ) {
       candidate = wrapped ? inner : undefined;
@@ -547,7 +558,7 @@ async function findAppDefinition(
       !('vhosts' in candidate) &&
       Object.values(candidate).some(hasProvider)
     )
-      throw new MinahasaError(
+      throw new CliError(
         'Use an Application without a listener for app. Do not mix app and virtual hosts.',
       );
     return defineApp(candidate as AppDefinition);
@@ -576,11 +587,26 @@ async function findAppDefinition(
   return defineApp({ vhosts: Object.fromEntries(entries) } as AppDefinition);
 }
 
-/**
- * Memuat modul consumer secara fresh (tanpa cache) untuk ESM, CommonJS, dan TypeScript.
- */
+// Dynamic import's CJS translator resolves require("./file.js") before the
+// TypeScript hooks can map it to file.ts. Enter through native require instead.
+function requireTypeScriptEntry(filePath: string, url: string): Record<string, unknown> {
+  const hook = nodeModule.registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === filePath) return { url, format: 'commonjs-typescript', shortCircuit: true };
+      return next(specifier, context);
+    },
+  });
+  try {
+    const value = cjsRequire(filePath);
+    return { ...value, default: value, 'module.exports': value };
+  } finally {
+    hook.deregister();
+  }
+}
+
 async function importFreshUniversalModule(
   filePath: string,
+  runtime: ProjectRuntime,
   snapshot?: SourceSnapshot,
 ): Promise<AppDefinition | undefined> {
   const ext = extname(filePath).toLowerCase();
@@ -589,10 +615,14 @@ async function importFreshUniversalModule(
     isTypeScript && !snapshot ? await compileDevTypeScript(process.cwd()) : undefined;
 
   ensureTsHooks();
-  clearConsumerRequireCache(filePath);
+  const coreDirectory = realpathSync.native(dirname(runtime.core.manifestPath));
+  clearConsumerRequireCache(filePath, coreDirectory);
 
   const entryUrl = pathToFileURL(filePath);
   const entry = entryUrl.href;
+  const coreRoot = pathToFileURL(coreDirectory + sep).href;
+  if (!coreRoot.includes('/node_modules/')) linkedCoreRoots.set(entry, coreRoot);
+  else linkedCoreRoots.delete(entry);
   const version = `${randomUUID()}:${entry}`;
   if (snapshot) snapshots.set(version, snapshot);
   entryUrl.searchParams.set(CACHE_BUST_PARAM, version);
@@ -601,7 +631,10 @@ async function importFreshUniversalModule(
   let imported: Record<string, unknown>;
   let source: string | undefined;
   try {
-    imported = await nativeImport(entryUrl.href);
+    imported =
+      isTypeScript && runtime.core.mode === 'require' && (compiled || snapshot)
+        ? requireTypeScriptEntry(filePath, entryUrl.href)
+        : await nativeImport(entryUrl.href);
     // Dynamic imports can run after startup. Keep the newest output for each entry.
     if (compiled) latestCompilations.set(entry, compiled);
     else latestCompilations.delete(entry);
@@ -617,7 +650,7 @@ async function importFreshUniversalModule(
     }
 
     if (isTypeScript && !compiled && error instanceof SyntaxError) {
-      throw new MinahasaError(
+      throw new CliError(
         `Cannot load TypeScript entry ${filePath}: ${error.message}. For decorators or other compiler options, install TypeScript in the project and provide tsconfig.json.`,
         { cause: error },
       );
@@ -627,7 +660,7 @@ async function importFreshUniversalModule(
     commonJsEntries.delete(version);
     activeCompilations.delete(version);
   }
-  return findAppDefinition(imported, source);
+  return findAppDefinition(imported, source, runtime.api);
 }
 
 /**
@@ -635,6 +668,7 @@ async function importFreshUniversalModule(
  */
 export function createAppLoader(
   entryPointPath: string,
+  runtime?: ProjectRuntime,
 ): (snapshot?: SourceSnapshot) => Promise<AppDefinition | undefined> {
   return async (snapshot) => {
     const snapshotEntry = resolve(entryPointPath);
@@ -646,6 +680,10 @@ export function createAppLoader(
       return undefined;
     }
 
-    return importFreshUniversalModule(resolvedFile, snapshot);
+    return importFreshUniversalModule(
+      resolvedFile,
+      runtime ?? (await loadRuntime(resolvedFile, snapshot)),
+      snapshot,
+    );
   };
 }

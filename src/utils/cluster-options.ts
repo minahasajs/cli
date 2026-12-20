@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { MinahasaError } from 'minahasa';
+import { CliError } from './cli-error.js';
 
 export type WorkerCount = number | 'auto';
 export type ClusterMode = { enabled: false } | { enabled: true; workers: number };
@@ -21,14 +21,14 @@ export function resolveClusterMode(config: unknown, override?: WorkerCount): Clu
       !('workers' in config) ||
       !isWorkerCount(config.workers)
     ) {
-      throw new MinahasaError(
+      throw new CliError(
         'cluster must be false or an object with workers set to a positive safe integer or "auto".',
       );
     }
     configuredWorkers = config.workers;
   }
   if (override !== undefined && !isWorkerCount(override))
-    throw new MinahasaError('workers must be a positive safe integer or "auto".');
+    throw new CliError('workers must be a positive safe integer or "auto".');
   const workers = override ?? configuredWorkers;
   if (workers === undefined) return { enabled: false };
   return { enabled: true, workers: workers === 'auto' ? os.availableParallelism() : workers };

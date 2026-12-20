@@ -1,6 +1,8 @@
 import cluster, { type Worker } from 'node:cluster';
 import { fileURLToPath } from 'node:url';
-import { MinahasaError, type HostList } from 'minahasa';
+import type { HostList } from 'minahasa';
+import type { ProjectCore } from './utils/project-core.js';
+import { CliError } from './utils/cli-error.js';
 import { captureDevSources, type SourceSnapshot } from './utils/dev-source-snapshot.js';
 import { watchVirtualHosts, type VirtualHostWatcher } from './utils/watch-virtual-host.js';
 import { randomUUID } from 'node:crypto';
@@ -18,6 +20,8 @@ const STARTUP_TIMEOUT_MS = 30_000;
 const SHUTDOWN_TIMEOUT_MS = 30_000;
 
 export type ClusterLaunchOptions = {
+  entryPoint: string;
+  core: ProjectCore;
   mode: 'development' | 'production';
   host: string;
   port: number;
@@ -66,7 +70,6 @@ export class ClusterManager {
   constructor(
     private readonly options: ClusterLaunchOptions,
     private readonly onShutdown?: (signal?: NodeJS.Signals) => Promise<void>,
-    private readonly entryPoint?: string,
     private readonly onReady?: (hosts: HostList | undefined, host: string) => void,
     private readonly appRoot?: string,
     private readonly devEnvironment?: { reader: DevEnvironment; initial: DevEnvironmentSnapshot },
@@ -75,8 +78,7 @@ export class ClusterManager {
   }
 
   async start(): Promise<this> {
-    if (!cluster.isPrimary)
-      throw new MinahasaError('Only the primary can start a cluster manager.');
+    if (!cluster.isPrimary) throw new CliError('Only the primary can start a cluster manager.');
     cluster.setupPrimary({
       exec: fileURLToPath(new URL('./cluster-worker.js', import.meta.url)),
       args: [],
@@ -90,8 +92,8 @@ export class ClusterManager {
     process.on('SIGINT', this.onSignal);
     process.on('SIGTERM', this.onSignal);
     try {
-      if (this.options.mode === 'development' && this.entryPoint) {
-        this.watcher = watchVirtualHosts(this.entryPoint, {
+      if (this.options.mode === 'development') {
+        this.watcher = watchVirtualHosts(this.options.entryPoint, {
           appRoot: this.appRoot,
           signal: this.abort.signal,
           onReload: (files) => {
@@ -104,7 +106,7 @@ export class ClusterManager {
           },
           onError: (error) => logPrimary('error', 'Failed to reload cluster:', error.message),
         });
-        this.snapshot = await captureDevSources(this.entryPoint, this.abort.signal);
+        this.snapshot = await captureDevSources(this.options.entryPoint, this.abort.signal);
       }
       for (let index = 0; index < this.options.workers; index++) {
         const slot: WorkerSlot = { ready: false, restarts: [] };
@@ -225,7 +227,7 @@ export class ClusterManager {
         logWorker(worker, 'log', 'Stopped intentionally and will not be restarted.');
         if (!this.ready)
           this.fail(
-            new MinahasaError('A cluster worker stopped intentionally before startup completed.'),
+            new CliError('A cluster worker stopped intentionally before startup completed.'),
           );
         return;
       }
@@ -234,7 +236,7 @@ export class ClusterManager {
       logWorker(worker, 'error', `Exited (code ${code}, signal ${signal}).`);
       if (slot.restarts.length >= MAX_RESTARTS) {
         this.fail(
-          new MinahasaError(
+          new CliError(
             `Cluster worker restart limit reached (${MAX_RESTARTS} replacements in ${RESTART_WINDOW_MS} ms).`,
           ),
         );
@@ -281,18 +283,17 @@ export class ClusterManager {
         if (!message || typeof message !== 'object' || !('id' in message) || message.id !== id)
           return;
         if ('error' in message)
-          finish(new MinahasaError(`${workerLabel(worker)} ${String(message.error)}`));
+          finish(new CliError(`${workerLabel(worker)} ${String(message.error)}`));
         else {
           if (phase === 'activate') logWorker(worker, 'log', 'Reload activation completed.');
           if (phase === 'rollback') logWorker(worker, 'log', 'Previous application restored.');
           finish();
         }
       };
-      const onExit = () =>
-        finish(new MinahasaError(`${workerLabel(worker)} Exited during reload.`));
-      const onAbort = () => finish(new MinahasaError('Cluster reload was stopped.'));
+      const onExit = () => finish(new CliError(`${workerLabel(worker)} Exited during reload.`));
+      const onAbort = () => finish(new CliError('Cluster reload was stopped.'));
       const timer = setTimeout(() => {
-        finish(new MinahasaError(`${workerLabel(worker)} reload ${phase} timed out.`));
+        finish(new CliError(`${workerLabel(worker)} reload ${phase} timed out.`));
         if (!worker.isDead()) worker.process.kill('SIGKILL');
       }, STARTUP_TIMEOUT_MS);
       worker.on('message', onMessage);
@@ -338,7 +339,7 @@ export class ClusterManager {
   private reload(files: readonly string[]): Promise<void> {
     if (this.reloading) return this.reloading;
     this.reloading = (async () => {
-      if (this.stopping || !this.entryPoint) return;
+      if (this.stopping || this.options.mode !== 'development') return;
       const previous = this.snapshot;
       const envReload = this.devEnvironment?.reader.changed(files) === true;
       const phaseOptions = envReload ? { redact: true } : undefined;
@@ -348,7 +349,7 @@ export class ClusterManager {
         const environment = envReload
           ? await this.devEnvironment!.reader.read(this.abort.signal)
           : undefined;
-        const snapshot = await captureDevSources(this.entryPoint, this.abort.signal);
+        const snapshot = await captureDevSources(this.options.entryPoint, this.abort.signal);
         if (this.stopping) return;
         logPrimary('log', 'Reloading cluster workers.');
         // Env preparation gates and drains each worker before it imports the candidate.
@@ -447,7 +448,7 @@ export class ClusterManager {
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         process.exitCode = 1;
-        const error = new MinahasaError(
+        const error = new CliError(
           `Primary cleanup exceeded ${SHUTDOWN_TIMEOUT_MS} ms; terminating the primary.`,
         );
         logPrimary('error', error.message);
