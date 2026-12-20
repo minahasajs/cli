@@ -8,10 +8,13 @@ import { getSelfPackageDirectory } from './package-info.js';
 
 export type CoreResolutionMode = 'import' | 'require';
 
-export interface ProjectCore {
-  readonly manifestPath: string;
+interface CoreMetadata {
   readonly version: string;
   readonly apiVersion: number | undefined;
+}
+
+export interface ProjectCore extends CoreMetadata {
+  readonly manifestPath: string;
   readonly mode: CoreResolutionMode;
   readonly entryUrl: string;
 }
@@ -27,13 +30,16 @@ type ProjectCoreErrorCode =
   | 'MISSING_CORE_EXPORT';
 
 export class ProjectCoreError extends CliError {
+  readonly coreMetadata: CoreMetadata | undefined;
+
   constructor(
     readonly code: ProjectCoreErrorCode,
     message: string,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { coreMetadata?: CoreMetadata },
   ) {
     super(message, options);
     this.name = 'ProjectCoreError';
+    this.coreMetadata = options?.coreMetadata;
   }
 }
 
@@ -46,7 +52,7 @@ function isApiVersion(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
-function readCoreManifest(manifestPath: string): Pick<ProjectCore, 'version' | 'apiVersion'> {
+function readCoreManifest(manifestPath: string): CoreMetadata {
   const invalidManifest = `Invalid ${packageName} manifest at "${manifestPath}".`;
   let manifest: unknown;
   try {
@@ -78,6 +84,7 @@ function readCoreManifest(manifestPath: string): Pick<ProjectCore, 'version' | '
     throw new ProjectCoreError(
       'INVALID_CORE_MANIFEST',
       `${invalidManifest} Invalid cliApiVersion.`,
+      { coreMetadata: { version, apiVersion: undefined } },
     );
   }
   return { version, apiVersion };
@@ -160,11 +167,11 @@ export function inspectProjectCore(importer: string, mode: CoreResolutionMode): 
     manifestPath = join(root, 'package.json');
   } catch (cause) {
     // A malformed root manifest can also make Node's entry resolution fail.
-    readCoreManifest(join(nearest, 'package.json'));
+    const coreMetadata = readCoreManifest(join(nearest, 'package.json'));
     throw new ProjectCoreError(
       'INVALID_CORE_ENTRY',
       `Cannot resolve the ${mode} entry of project ${packageName} from "${entryFile}".`,
-      { cause },
+      { cause, coreMetadata },
     );
   }
 

@@ -8,6 +8,7 @@ import { logoMinahasa } from './constants.js';
 import { registerDevCommand } from './commands/dev.js';
 import { registerBuildCommand } from './commands/build.js';
 import { registerStartCommand } from './commands/start.js';
+import { registerInfoCommand } from './commands/info.js';
 import { cli } from './utils/cli.utils.js';
 import { isCliError } from './utils/cli-error.js';
 import { logProcess } from './utils/cli-logger.js';
@@ -27,6 +28,7 @@ registerGenerateCommand(program);
 registerDevCommand(program);
 registerBuildCommand(program);
 registerStartCommand(program);
+registerInfoCommand(program);
 
 try {
   await program.parseAsync(args.length === 0 ? ['--help'] : args, { from: 'user' });

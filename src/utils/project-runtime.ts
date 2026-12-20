@@ -22,11 +22,7 @@ export function loadCoreApi(core: ProjectCore): Promise<ProjectCoreRuntime> {
   return loadProjectCore(core, getSelfPackageInfo()?.supportedCliApiVersions ?? []);
 }
 
-export async function loadRuntime(
-  entry: string,
-  snapshot?: SourceSnapshot,
-  expected?: ProjectCore,
-): Promise<ProjectRuntime> {
+export function inspectRuntimeCore(entry: string, snapshot?: SourceSnapshot): ProjectCore {
   const path = resolve(entry);
   // NodeNext can emit require() even when the TypeScript source uses import.
   const captured = snapshot?.files[pathToFileURL(path).href];
@@ -34,7 +30,15 @@ export async function loadRuntime(
     !captured && path.endsWith('.ts') && existsSync('tsconfig.json') && findCompiler(process.cwd());
   const format =
     captured?.format ?? moduleFormat(path, usePackageScope ? '' : readFileSync(path, 'utf8'));
-  const core = inspectProjectCore(path, format === 'module' ? 'import' : 'require');
+  return inspectProjectCore(path, format === 'module' ? 'import' : 'require');
+}
+
+export async function loadRuntime(
+  entry: string,
+  snapshot?: SourceSnapshot,
+  expected?: ProjectCore,
+): Promise<ProjectRuntime> {
+  const core = inspectRuntimeCore(entry, snapshot);
   if (
     expected &&
     (core.entryUrl !== expected.entryUrl ||
