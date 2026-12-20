@@ -12,7 +12,7 @@ import { getSelfPackageInfo, isSupportedCliApiVersions } from './package-info.js
 const latestTtl = 60 * 60 * 1000;
 const declineTtl = 24 * latestTtl;
 
-interface LatestRelease {
+export interface LatestRelease {
   version: string;
   nodeEngine: string;
   supportedCliApiVersions: readonly number[];
@@ -48,7 +48,7 @@ function userCacheDirectory(): string {
   return join(configured && isAbsolute(configured) ? configured : fallback, 'minahasa', 'cli');
 }
 
-function validVersion(value: unknown): value is string {
+export function validVersion(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     /^\d/.test(value) &&
@@ -71,7 +71,7 @@ function release(value: unknown): LatestRelease | undefined {
   return { version, nodeEngine, supportedCliApiVersions };
 }
 
-function registryRelease(value: unknown): LatestRelease | undefined {
+export function registryRelease(value: unknown): LatestRelease | undefined {
   if (!isRecord(value) || value['name'] !== '@minahasa.js/cli') return undefined;
   const { engines, minahasa } = value;
   return release({

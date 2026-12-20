@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { accessSync, constants, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isRecord } from './json.js';
 import { getSelfPackageDirectory, getSelfPackageInfo } from './package-info.js';
@@ -49,6 +49,35 @@ function readManifest(directory: string): Record<string, unknown> | undefined {
     // A missing or unreadable manifest cannot establish ownership.
   }
   return undefined;
+}
+
+/** Only update an npm-owned package, never an npm link or a redirected bin. */
+export function inspectGlobalBin(root: string) {
+  const installation = inspectCliInstallation();
+  if (installation.kind !== 'global' || relative(root, installation.root) !== '') return;
+  try {
+    const directory = join(root, cliPackage);
+    const manifest = readManifest(directory);
+    const bin = manifest?.['bin'];
+    if (!isRecord(bin) || bin['minahasa'] !== 'dist/index.js') return;
+    const entry = join(directory, bin['minahasa']);
+    const expected = join(realpathSync.native(root), cliPackage, bin['minahasa']);
+    if (relative(expected, realpathSync.native(entry)) || !lstatSync(entry).isFile()) return;
+    if (!lstatSync(join(directory, 'package.json')).isFile()) return;
+    if (windows) {
+      const shim = join(dirname(root), 'minahasa.cmd');
+      if (!lstatSync(shim).isFile()) return;
+      const command = readFileSync(shim, 'utf8').trimEnd();
+      if (!command.endsWith('"%dp0%\\node_modules\\@minahasa.js\\cli\\dist\\index.js" %*')) return;
+    } else {
+      const shim = join(dirname(dirname(root)), 'bin', 'minahasa');
+      if (!sameFile(shim, entry)) return;
+      accessSync(entry, constants.X_OK);
+    }
+    return { directory, entry, manifest };
+  } catch {
+    return;
+  }
 }
 
 export function inspectCliInstallation(cwd = process.cwd()): CliInstallation {
