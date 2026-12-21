@@ -47,7 +47,7 @@ async function beforeAction(name?: string) {
 }
 
 program.hook('preAction', async (_program, action) => {
-  command = action.name();
+  command = action.parent?.name() === 'generate' ? 'generate' : action.name();
   if (!skipUpdate && (command === 'dev' || command === 'start') && cli.isInteractive())
     cli.clearScreen({ scrollback: true });
   await beforeAction(command);
