@@ -7,6 +7,8 @@ The standalone Minahasa.js command-line tool for development, builds, production
 [![npm version](https://img.shields.io/npm/v/@minahasa.js/cli.svg?style=flat-square)](https://www.npmjs.com/package/@minahasa.js/cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 
+**Unreleased global CLI candidate:** This repository also contains the new project-core resolution, `minahasa info`, and interactive update workflow. The installation instructions below describe the released CLI, not that candidate. See the [global CLI migration preview](https://github.com/bintvn/minahasa/blob/main/docs/next/global-cli.md) before migrating; the candidate has not been published by this documentation change.
+
 CLI `0.0.1` requires Node.js `>=24.15.0` and peer `minahasa@0.0.14`. Install matching versions when they are available on npm; alternatively use matching local package archives.
 
 ```sh
