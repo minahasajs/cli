@@ -1,28 +1,48 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isRecord } from './json.js';
 
 export const UPDATE_LOOKUP_TIMEOUT_MS = 5_000;
 // Leave time for npm startup and shutdown within the overall lookup deadline.
 const npmFetchTimeout = 4_000;
 
-export interface UpdateRegistry {
+export interface RegistrySource {
   url: string;
+  defaultUrl: string;
+}
+
+export interface UpdateRegistry extends RegistrySource {
   latest(signal: AbortSignal): Promise<unknown>;
+}
+
+// Keep registry values out of cmd.exe and leave authentication to npm.
+export function globalRegistryEnv({ url, defaultUrl }: RegistrySource): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^npm_config_(registry|@minahasa\.js:registry)$/i.test(key)) delete env[key];
+  }
+  env['npm_config_registry'] = defaultUrl;
+  env['npm_config_@minahasa.js:registry'] = url;
+  return env;
 }
 
 export async function resolveNpmUpdateRegistry(
   signal: AbortSignal,
   cwd = process.cwd(),
+  global = false,
 ): Promise<UpdateRegistry> {
   const windows = process.platform === 'win32';
   const systemDirectory = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32');
 
-  async function npm(args: string[], signal: AbortSignal, cache?: string): Promise<string> {
+  async function npm(
+    args: string[],
+    signal: AbortSignal,
+    env: NodeJS.ProcessEnv,
+    cache?: string,
+  ): Promise<string> {
     signal.throwIfAborted();
-    const env = { ...process.env };
     if (cache) {
       for (const key of Object.keys(env)) {
         if (key.toLowerCase() === 'npm_config_cache') delete env[key];
@@ -42,7 +62,13 @@ export async function resolveNpmUpdateRegistry(
       const child = execFile(
         windows ? join(systemDirectory, 'cmd.exe') : 'npm',
         windows ? ['/d', '/c', 'npm.cmd', ...npmArgs] : npmArgs,
-        { cwd, env, encoding: 'utf8', maxBuffer: 256 * 1024, windowsHide: true },
+        {
+          cwd: args.includes('--global') ? dirname(process.execPath) : cwd,
+          env,
+          encoding: 'utf8',
+          maxBuffer: 256 * 1024,
+          windowsHide: true,
+        },
         (error, stdout) => {
           signal.removeEventListener('abort', stop);
           if (signal.aborted) reject(signal.reason);
@@ -69,7 +95,25 @@ export async function resolveNpmUpdateRegistry(
     });
   }
 
-  const raw = await npm(['config', 'get', '@minahasa.js:registry', 'registry', 'offline'], signal);
+  const env = { ...process.env };
+  if (global) {
+    // npm run exports the project's default registry as an environment override.
+    // Probe without that override, retaining explicit overrides from outside the project.
+    const projectEnv = { ...env };
+    const key =
+      process.env['npm_lifecycle_event'] &&
+      Object.keys(env).find((name) => name.toLowerCase() === 'npm_config_registry');
+    if (key) delete projectEnv[key];
+    const project = await npm(['config', 'get', 'registry', 'offline'], signal, projectEnv);
+    if (!/^offline=false\r?$/m.test(project)) throw new Error('npm is offline.');
+    if (key && project.split(/\r?\n/).includes(`registry=${env[key]}`)) delete env[key];
+  }
+  const flags = global ? ['--global'] : [];
+  const raw = await npm(
+    ['config', 'get', '@minahasa.js:registry', 'registry', 'offline', ...flags],
+    signal,
+    env,
+  );
   const values = Object.fromEntries(
     raw
       .trim()
@@ -80,10 +124,13 @@ export async function resolveNpmUpdateRegistry(
       }),
   );
   const scoped = values['@minahasa.js:registry'];
-  const url = scoped && scoped !== 'undefined' && scoped !== 'null' ? scoped : values['registry'];
-  if (!url) throw new Error('npm did not report a registry.');
+  const defaultUrl = values['registry'];
+  const url = scoped && scoped !== 'undefined' && scoped !== 'null' ? scoped : defaultUrl;
+  if (!url || !defaultUrl) throw new Error('npm did not report a registry.');
+  if (global && values['offline'] !== 'false') throw new Error('npm is offline.');
   return {
     url,
+    defaultUrl,
     async latest(signal) {
       if (values['offline'] === 'true') throw new Error('npm is offline.');
       // npm can serve stale metadata after a network failure, even with prefer-online.
@@ -92,6 +139,7 @@ export async function resolveNpmUpdateRegistry(
         const raw = await npm(
           [
             'view',
+            ...flags,
             '@minahasa.js/cli@latest',
             'name',
             'version',
@@ -105,6 +153,7 @@ export async function resolveNpmUpdateRegistry(
             `--fetch-timeout=${npmFetchTimeout}`,
           ],
           signal,
+          global ? globalRegistryEnv({ url, defaultUrl }) : { ...process.env },
           scratch,
         );
         const parsed: unknown = JSON.parse(raw);

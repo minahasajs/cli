@@ -6,7 +6,7 @@ import semver from 'semver';
 import type { CliInstallation } from './cli-installation.js';
 import { isRecord } from './json.js';
 import { resolveNpmUpdateRegistry, UPDATE_LOOKUP_TIMEOUT_MS } from './npm-update-registry.js';
-import type { UpdateRegistry } from './npm-update-registry.js';
+import type { RegistrySource, UpdateRegistry } from './npm-update-registry.js';
 import { getSelfPackageInfo, isSupportedCliApiVersions } from './package-info.js';
 
 const latestTtl = 60 * 60 * 1000;
@@ -33,7 +33,13 @@ interface CheckOptions extends CacheOptions {
 export type CliUpdateCheck =
   | { status: 'unavailable'; reason: 'invalid-current' | 'registry' }
   | { status: 'current'; currentVersion: string }
-  | { status: 'update'; currentVersion: string; latest: LatestRelease; declined: boolean };
+  | {
+      status: 'update';
+      currentVersion: string;
+      latest: LatestRelease;
+      declined: boolean;
+      registry: RegistrySource;
+    };
 
 function userCacheDirectory(): string {
   const home = homedir();
@@ -154,7 +160,7 @@ export async function checkCliUpdate({
   let latest: LatestRelease | undefined;
   try {
     const signal = AbortSignal.timeout(UPDATE_LOOKUP_TIMEOUT_MS);
-    registry ??= await resolveNpmUpdateRegistry(signal, cwd);
+    registry ??= await resolveNpmUpdateRegistry(signal, cwd, installation.kind === 'global');
     const key = latestKey(registry.url);
     const cached = await readCache(cacheDirectory, key);
     if (fresh(cached?.['checkedAt'], now(), latestTtl)) latest = release(cached?.['latest']);
@@ -173,6 +179,7 @@ export async function checkCliUpdate({
   const declined = key ? await readCache(cacheDirectory, key) : undefined;
   return {
     status: 'update',
+    registry: { url: registry.url, defaultUrl: registry.defaultUrl },
     currentVersion,
     latest,
     declined: fresh(declined?.['declinedAt'], now(), declineTtl),

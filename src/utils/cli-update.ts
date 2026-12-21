@@ -8,6 +8,7 @@ import { restartCli, signalExitCode } from './cli-restart.js';
 import { registryRelease, validVersion } from './cli-update-cache.js';
 import type { CliUpdateCheck, LatestRelease } from './cli-update-cache.js';
 import { installCliVersion } from './npm-cli-install.js';
+import { resolveNpmUpdateRegistry, UPDATE_LOOKUP_TIMEOUT_MS } from './npm-update-registry.js';
 import { isSupportedCliApiVersions } from './package-info.js';
 
 interface UpdateRequest {
@@ -116,13 +117,29 @@ export async function executeCliUpdate(request: UpdateRequest): Promise<UpdateRe
 
   let entry: string;
   try {
+    const registry = await resolveNpmUpdateRegistry(
+      AbortSignal.timeout(UPDATE_LOOKUP_TIMEOUT_MS),
+      process.cwd(),
+      true,
+    ).catch(() => undefined);
     const active = inspect(root);
     if (!active || active.release.version !== currentVersion || active.digest !== before.digest)
       return stop(invalid);
+    if (
+      !registry ||
+      registry.url !== update.registry?.url ||
+      registry.defaultUrl !== update.registry.defaultUrl
+    ) {
+      const warning =
+        'CLI update skipped. The global npm registry changed or could not be verified. Check npm registry and offline settings, then retry the command.';
+      return supportsCliUpdate(active.release, fallbackApi)
+        ? { status: 'continue', warning }
+        : stop(warning);
+    }
     const snapshot = packageSnapshot(active.directory);
     if (!snapshot) return stop(`Cannot verify the installed CLI files. ${repair}`);
     const prefix = process.platform === 'win32' ? dirname(root) : dirname(dirname(root));
-    const outcome = await installCliVersion(prefix, latest.version);
+    const outcome = await installCliVersion(prefix, latest.version, update.registry);
     if (outcome !== 'installed' && outcome !== 'failed' && outcome !== 'timeout') {
       return {
         status: 'stop',
