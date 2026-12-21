@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-21
+
 ### Added
 
 - Resolve the core from the project and the application entry format, including cluster workers. CLI API 1 supports both an explicit core declaration and the legacy `minahasa@0.0.14` package.
