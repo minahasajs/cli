@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Resolve the core from the project and the application entry format, including cluster workers. CLI API 1 supports both an explicit core declaration and the legacy `minahasa@0.0.14` package.
+- Add `minahasa info` to report CLI origin, resolved core and API compatibility without executing the application.
+- Offer updates to verified global installations on eligible interactive commands. The registry-scoped version cache lasts one hour and an explicit decline suppresses the same offer for 24 hours. An accepted update installs the displayed version and restarts the original command once.
+- Support `--no-update-check` and `MINAHASA_CLI_NO_UPDATE_CHECK=1`. Local installations receive manual guidance. Production usage and non-interactive commands skip automatic checks.
+
+### Breaking changes
+
+- The CLI no longer supplies a core peer. Install a compatible `minahasa` in each project. Core versions without CLI API metadata are unsupported except for `0.0.14`.
+
 ## [0.0.1] - 2026-12-20
 
 ### Added
