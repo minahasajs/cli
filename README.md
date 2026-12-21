@@ -7,17 +7,22 @@ The standalone Minahasa.js command-line tool for development, builds, production
 [![npm version](https://img.shields.io/npm/v/@minahasa.js/cli.svg?style=flat-square)](https://www.npmjs.com/package/@minahasa.js/cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 
-**Unreleased global CLI candidate:** This repository also contains the new project-core resolution, `minahasa info`, and interactive update workflow. The installation instructions below describe the released CLI, not that candidate. See the [global CLI migration preview](https://github.com/bintvn/minahasa/blob/main/docs/next/global-cli.md) before migrating; the candidate has not been published by this documentation change.
-
-CLI `0.0.1` requires Node.js `>=24.15.0` and peer `minahasa@0.0.14`. Install matching versions when they are available on npm; alternatively use matching local package archives.
+CLI `0.0.2` requires Node.js `>=24.15.0`. Install the CLI globally and install Minahasa in your application.
 
 ```sh
+npm install -g @minahasa.js/cli
 npm install --save-exact minahasa@0.0.14
-npm install --save-dev --save-exact @minahasa.js/cli@0.0.1
 ```
 
-Core can be used alone for standalone servers. Install the CLI as a regular dependency (`npm install --save-prod --save-exact @minahasa.js/cli@0.0.1`) if production runs `minahasa start` after `npm ci --omit=dev`. TypeScript projects need their own `typescript` installation; the CLI also accepts a compiler shared by a workspace containing the project. Install Node.js types for TypeScript applications as needed.
+Run `minahasa info` in the application directory to inspect the active CLI and project core. The CLI resolves Minahasa from the project, so one global installation can serve multiple compatible projects. CLI `0.0.2` supports core CLI API 1. Core `0.0.14` without API metadata is also supported. Other core versions without valid API metadata are rejected.
 
+A local CLI installation remains available as an alternative. Install it as a development dependency for development and builds, or as a production dependency when `npm start` runs after `npm ci --omit=dev`. npm scripts prefer a local executable, while direct terminal commands follow PATH.
+
+```sh
+npm install -D @minahasa.js/cli
+```
+
+TypeScript projects need their own `typescript` installation. The CLI also accepts a compiler shared by a workspace containing the project. Install Node.js types as needed. Core can run standalone servers without the CLI.
 Add scripts to the application package:
 
 ```json
@@ -35,6 +40,12 @@ Add scripts to the application package:
 Run commands from the application root. `dev` watches the source directory and reloads the application on changes. `build` compiles TypeScript or copies JavaScript into `.minahasa/`, prepares configuration and minifies output; `start` runs the built server. Generation imports the JavaScript application entry from `app/` or `.minahasa/` and writes enabled documents without opening a listener. `dev` and `start` accept `-h, --host <string>`, `-p, --port <number>`, `--workers <count>` (positive integer or `auto`) and `--help`. The default is single-process on `localhost:3000`.
 
 Export `defineApp({ app })` for one application or `defineApp({ vhosts })` for virtual hosts; legacy host maps are also supported. ESM and CommonJS entries and configuration are supported. For configuration, lifecycle hooks, reload and cluster behavior, see the [development guide](https://minahasajs.bintvn.com/guide/minahasa-dev) and [configuration guide](https://minahasajs.bintvn.com/guide/configuration). `minahasa --version` shows the CLI version; the startup banner shows the core version.
+
+## CLI updates
+
+For eligible interactive commands, the CLI checks the active npm registry for a newer compatible release. Results are cached for one hour. A verified global installation offers an update to the displayed version. Choosing No postpones the same offer for 24 hours. Local installations receive manual update instructions and are not changed automatically.
+
+The check is skipped for `start`, explicit help and version requests, production, CI, non-interactive sessions, and child processes used for reload or restart. Disable it for one invocation with `--no-update-check` or set `MINAHASA_CLI_NO_UPDATE_CHECK=1` in the process environment. These options do not bypass core compatibility checks.
 
 ## Environment file reloads
 
