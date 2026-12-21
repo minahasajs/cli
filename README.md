@@ -7,11 +7,10 @@ The standalone Minahasa.js command-line tool for development, builds, production
 [![npm version](https://img.shields.io/npm/v/@minahasa.js/cli.svg?style=flat-square)](https://www.npmjs.com/package/@minahasa.js/cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 
-CLI `0.0.2` requires Node.js `>=24.15.0`. Install the CLI globally and install Minahasa in your application.
+## Installation
 
 ```sh
 npm install -g @minahasa.js/cli
-npm install --save-exact minahasa@0.0.14
 ```
 
 Run `minahasa info` in the application directory to inspect the active CLI and project core. The CLI resolves Minahasa from the project, so one global installation can serve multiple compatible projects. CLI `0.0.2` supports core CLI API 1. Core `0.0.14` without API metadata is also supported. Other core versions without valid API metadata are rejected.

@@ -1,6 +1,6 @@
 {
   "name": "@minahasa.js/cli",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Minahasa.js CLI tool",
   "type": "module",
   "bin": {
@@ -8,13 +8,13 @@
   },
   "main": "dist/index.js",
   "scripts": {
-    "build": "npm run clean && npm run format:check && tsc -p tsconfig.json",
+    "build": "npm run clean && npm run typecheck && npm run format:check && tsc -p tsconfig.json",
     "dev": "npm run clean && tsc -p tsconfig.json --watch --preserveWatchOutput",
     "clean": "node -e \"for (const d of ['dist']) require('node:fs').rmSync(d, { recursive: true, force: true })\"",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepack": "npm run build",
-    "prepublishOnly": "npm run format:check && npm run build",
+    "prepublishOnly": "npm run build",
     "typecheck": "tsc --noEmit"
   },
   "files": [
@@ -58,7 +58,7 @@
     "@commander-js/extra-typings": "^15.1.0",
     "@types/node": "^26.6.12",
     "@types/semver": "^7.7.1",
-    "minahasa": "0.0.14",
+    "minahasa": "^0.0.15",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2"
   },
