@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-30
+
+### Changed
+
+- Update minahasa devDependencies to v0.0.17
+
 ## [0.0.3] - 2026-12-21
 
 ### Changed
